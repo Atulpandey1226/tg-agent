@@ -300,7 +300,7 @@ def section_f_g():
     check("F", "repository is PRIVATE", vis == "PRIVATE", vis)
     log = subprocess.run(["git", "log", "-p", "--all"], cwd=root, capture_output=True, text=True).stdout
     vals = [l.split("=", 1)[1] for l in open(agent.ENV_FILE).read().splitlines()
-            if "=" in l and l.split("=", 1)[0] in ("TG_API_HASH", "CLAUDE_CODE_OAUTH_TOKEN", "TG_API_ID", "TG_PHONE")
+            if "=" in l and l.split("=", 1)[0] in ("TG_API_HASH", "CLAUDE_CODE_OAUTH_TOKEN", "TG_API_ID", "TG_PHONE", "GITHUB_TOKEN")
             and len(l.split("=", 1)[1]) > 4]
     check("F", "no secret value in ANY commit of the history", not any(v in log for v in vals))
     files = subprocess.run(["git", "log", "--all", "--name-only", "--pretty=format:"], cwd=root, capture_output=True, text=True).stdout
