@@ -19,7 +19,13 @@ Never committed (see `.gitignore`): `.env`, `secrets/` (Telegram login), `logs/`
 
 ## Status and logs
 In the private Telegram group **🤖 TDS P2 Agent**, type:
-`!status` (is it alive?), `!pause`, `!resume`, `!trail` (last 25 actions).
+`!status` (is it alive?), `!pause`, `!resume`, `!trail` (last 25 actions), `!stop` (kill the current task),
+`!allow N` / `!block N` (or reply allow/block to a 🔐 request), `!help`.
+
+**Power:** `!shutdown` then `!shutdown confirm` powers the AWS server off. It also powers off by itself at
+`STOP_AT` (default 2026-12-25 23:59 IST, one-hour warning first; a systemd timer `tg-autostop` backs this up at
+26 Dec 00:30). Starting the server again after that date does not trigger another stop. From the laptop:
+`./server.sh poweroff`. Note: a stopped EC2 instance gets a new IP when started; update HOST in server.sh.
 
 Every action is one line in `logs/trail.log`:
 ```

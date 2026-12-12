@@ -6,6 +6,7 @@ browse, message the bot and the group, wait for the bot's verdict and retry.
 A summary of every task goes to your private status group "🤖 TDS P2 Agent" (created on first run).
 
 Owner commands (send in that status group): !status !trail !pause !resume !stop !allow N !block N !help
+!shutdown (then !shutdown confirm) powers the server off. It also powers off by itself at STOP_AT.
 Anything beyond the bot, the status group and the task folder needs your Allow in that group.
 Every action is also written, one line each, to logs/trail.log
 """
@@ -48,6 +49,8 @@ MAX_TURNS = int(E("MAX_TURNS", "80"))
 TASK_TIMEOUT = int(E("TASK_TIMEOUT_MIN", "25")) * 60
 MAX_BUDGET = float(E("MAX_BUDGET_USD", "0") or 0) or None
 SANDBOX = E("SANDBOX", "1") == "1"
+# The server powers itself off at this time (IST). Empty = never.
+STOP_AT_RAW = E("STOP_AT", "2026-12-25 23:59").strip()
 
 logging.basicConfig(
     level=logging.INFO,
@@ -566,9 +569,26 @@ async def on_owner_command(event):
             await event.reply("No task is running.")
         trail("OWNER", "!stop")
         return
+    if cmd == "!shutdown":
+        state["shutdown_asked"] = dt.datetime.now()
+        await event.reply("⚠️ This powers OFF the AWS server. The agent stops until you start the server again "
+                          "in the AWS console (EC2 → tg-agent → Instance state → Start).\n\n"
+                          "Send  !shutdown confirm  within 2 minutes to do it.")
+        return
+    if cmd == "!shutdown confirm":
+        asked = state.get("shutdown_asked")
+        if not asked or (dt.datetime.now() - asked).total_seconds() > 120:
+            await event.reply("Send !shutdown first, then !shutdown confirm within 2 minutes.")
+            return
+        await power_off("you asked (!shutdown)")
+        return
+    if cmd == "!autostop":
+        await event.reply(f"⏹ Server powers off by itself at: {STOP_AT_RAW or 'never'} (IST)")
+        return
     if cmd == "!help":
         await event.reply("🤖 Commands: !status · !trail · !pause · !resume · !stop (kill current task) · "
-                          "!allow N / !block N (or reply allow / block to a 🔐 request)")
+                          "!allow N / !block N (or reply allow / block to a 🔐 request) · "
+                          "!shutdown (power off the server) · !autostop (when it powers off by itself)")
         return
     if cmd == "!pause":
         state["paused"] = True
@@ -594,6 +614,49 @@ async def on_owner_reply(event):
     n = answer_approval(None, word in ("allow", "yes", "ok"), rid)
     if n:
         await event.reply(f"{'✅ allowed' if word in ('allow', 'yes', 'ok') else '🚫 blocked'} #{n}")
+
+
+async def power_off(why: str):
+    """Tell the owner, stop the current task, then power off the machine (on EC2 = instance 'Stopped')."""
+    trail("POWER OFF", why)
+    state["paused"] = True
+    job = state.get("job")
+    if job and not job.done():
+        job.cancel()
+    try:
+        await client.send_message(status_entity, f"⏹ Powering off the server now: {why}.\n"
+                                                 "To bring it back: AWS console → EC2 → tg-agent → Instance state → Start.")
+    except Exception:
+        log.exception("could not post power-off notice")
+    await asyncio.sleep(3)
+    proc = await asyncio.create_subprocess_exec("sudo", "-n", "systemctl", "poweroff")
+    await proc.wait()
+
+
+async def auto_stop():
+    """Power off at STOP_AT (IST), with a heads-up one hour before."""
+    if not STOP_AT_RAW:
+        return
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    try:
+        when = dt.datetime.strptime(STOP_AT_RAW, "%Y-%m-%d %H:%M").replace(tzinfo=ist)
+    except ValueError:
+        log.error("bad STOP_AT %r (want YYYY-MM-DD HH:MM)", STOP_AT_RAW)
+        return
+    warn = when - dt.timedelta(hours=1)
+    now = dt.datetime.now(ist)
+    if now >= when:          # started again after the stop time: the owner wants it on, so don't stop
+        log.info("STOP_AT %s already passed; auto-stop skipped", STOP_AT_RAW)
+        return
+    if now < warn:
+        await asyncio.sleep((warn - now).total_seconds())
+        await client.send_message(status_entity, f"⏹ Heads-up: the server powers off in 1 hour ({STOP_AT_RAW} IST).")
+    now = dt.datetime.now(ist)
+    if now < when:
+        await asyncio.sleep((when - now).total_seconds())
+    while state["busy"] and dt.datetime.now(ist) < when + dt.timedelta(minutes=30):
+        await asyncio.sleep(30)          # let a running task finish (max 30 min extra)
+    await power_off(f"scheduled stop time {STOP_AT_RAW} IST reached")
 
 
 def save_env(key, value):
@@ -639,6 +702,7 @@ async def main():
     trail("STARTED", f"listening to @{BOT_USERNAME} only; group={getattr(group_entity, 'title', None)}")
     await client.send_message(status_entity, f"🤖 Agent started · model {MODEL} · group: {getattr(group_entity, 'title', 'not set')}")
     asyncio.create_task(worker())
+    asyncio.create_task(auto_stop())
     await client.run_until_disconnected()
 
 

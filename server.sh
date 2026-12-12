@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Control the agent on the AWS server.  Usage: ./server.sh status|trail|logs|restart|stop|start|deploy|ssh
+# Control the agent on the AWS server.  Usage: ./server.sh status|trail|logs|restart|stop|start|deploy|poweroff|ssh
 HOST=ubuntu@13.233.144.103
 KEY=~/.ssh/tg-agent.pem
 S="ssh -i $KEY -o ConnectTimeout=10 $HOST"
@@ -11,6 +11,7 @@ case "${1:-status}" in
            cd "$(dirname "$0")" && scp -q -i $KEY agent.py setup.py login.py requirements.txt server.sh $HOST:tg-agent/ \
              && scp -q -i $KEY tests/*.py $HOST:tg-agent/tests/ && $S 'cd tg-agent && .venv/bin/pip install -q -r requirements.txt && sudo systemctl restart tg-agent && sleep 8 && systemctl is-active tg-agent && tail -2 logs/run.out' ;;
   restart|stop|start) $S "sudo systemctl $1 tg-agent && systemctl is-active tg-agent" ;;
+  poweroff) $S 'sudo systemctl poweroff' ; echo "Server powering off. Start it again in the AWS console (its IP will change: update HOST in this file)." ;;
   ssh)     $S ;;
-  *) echo "usage: $0 status|trail [N]|logs|restart|stop|start|deploy|ssh" ;;
+  *) echo "usage: $0 status|trail [N]|logs|restart|stop|start|deploy|poweroff|ssh" ;;
 esac
