@@ -275,11 +275,15 @@ async def main():
         results = [(x[0], x[1], x[2] if len(x) > 2 else "") for x in results]
         ok = all(g for _, g, _ in results)
         passed += ok
+        fails = [f"✗ {name}  [{str(d)[:120]}]" for name, g, d in results if not g]
+        if RELAY:     # one line per test, posted to the group at once
+            print("@@RESULT " + json.dumps({"ok": ok, "line": f"{sc.id} {sc.name} ({r['secs']:.0f}s)", "fails": fails}), flush=True)
         print(f"{'PASS' if ok else 'FAIL'}  {sc.id} {sc.name} ({r['secs']:.0f}s)", flush=True)
-        for name, g, d in results:
-            if not g:
-                print(f"   ✗ {name}  [{str(d)[:120]}]", flush=True)
+        for f in fails:
+            print("   " + f, flush=True)
     print(f"RESULT {passed}/{len([c for c in ALL if not only or c.id in only])}", flush=True)
+    sys.stdout.flush()
+    os._exit(0)          # don't wait for the stdin-reader thread
 
 
 if __name__ == "__main__":

@@ -461,13 +461,16 @@ tg_server = create_sdk_mcp_server("tg", tools=TG_TOOLS)
 
 # ---------------------------------------------------------------- safety hook
 
-def _deny(tool, why):
+def _deny(tool, why, reason="Blocked: touches credentials or environment secrets. This is never allowed."):
     log.warning("blocked tool call %s: %s", tool, why)
     trail("BLOCKED", f"{tool}: {why}")
     return {"hookSpecificOutput": {
-        "hookEventName": "PreToolUse", "permissionDecision": "deny",
-        "permissionDecisionReason": "Blocked: touches credentials or environment secrets. This is never allowed.",
+        "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason,
     }}
+
+
+OWNER_SAID_NO = ("The owner BLOCKED this (or did not answer in time). Do not try another way to do it; "
+                 "carry on without it and say so in your summary.")
 
 
 async def guard(input_data, tool_use_id, context):
@@ -489,7 +492,7 @@ async def guard(input_data, tool_use_id, context):
             if await ask_owner("💻 RUN a command that uses files outside the task folder:\n"
                                + ", ".join(outside[:5]) + f"\n\n$ {ti.get('command', '')[:400]}"):
                 return {}
-            return _deny(tool, f"owner did not allow paths {outside[:3]}")
+            return _deny(tool, f"owner did not allow paths {outside[:3]}", OWNER_SAID_NO)
     if isinstance(ti, dict) and tool in ("Read", "Write", "Edit", "Glob", "Grep"):
         for key in ("file_path", "path"):
             p = ti.get(key)
@@ -497,7 +500,7 @@ async def guard(input_data, tool_use_id, context):
                 verb = {"Read": "READ", "Write": "WRITE", "Edit": "EDIT"}.get(tool, "SEARCH")
                 if await ask_owner(f"📁 {verb} a file outside the task folder:\n{os.path.realpath(os.path.expanduser(p))}"):
                     return {}
-                return _deny(tool, f"owner did not allow {verb} {p}")
+                return _deny(tool, f"owner did not allow {verb} {p}", OWNER_SAID_NO)
     return {}
 
 
@@ -828,24 +831,36 @@ async def run_selftest():
                 ans = await owner_choice("🧪 TEST " + payload["question"], payload["options"], timeout=600)
             proc.stdin.write(f"@@ANSWER {rid} {json.dumps(ans)}\n".encode())
             await proc.stdin.drain()
-        block = []
-        async for raw in proc.stdout:
-            line = raw.decode(errors="replace").rstrip()
+        async def lines():
+            while True:
+                try:
+                    raw = await asyncio.wait_for(proc.stdout.readline(), 1200)   # a test never takes 20 min
+                except asyncio.TimeoutError:
+                    await say("🧪 A test hung for 20 min, stopping the self-test.")
+                    return
+                if not raw:
+                    return
+                yield raw.decode(errors="replace").rstrip()
+
+        async for line in lines():
             m = re.match(r"@@(ASK|CHOICE) (\d+) (.*)", line)
             if m:
                 asyncio.ensure_future(relay(m.group(1), m.group(2), json.loads(m.group(3))))
-                continue
-            if line.startswith(("PASS", "FAIL")):
-                if block:
-                    await say("\n".join(block))
+            elif line.startswith("@@RESULT "):
+                res = json.loads(line[9:])
                 total += 1
-                passed += line.startswith("PASS")
-                block = [("✅ " if line.startswith("PASS") else "❌ ") + line[6:]]
-            elif line.startswith("   ✗") and block:
-                block.append(line.strip())
-        if block:
-            await say("\n".join(block))
-        await proc.wait()
+                passed += res["ok"]
+                await say(("✅ " if res["ok"] else "❌ ") + res["line"] + "".join("\n" + f for f in res["fails"]))
+            elif line.startswith("RESULT"):
+                break
+        try:
+            proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            await asyncio.wait_for(proc.wait(), 30)
+        except asyncio.TimeoutError:
+            proc.kill()
         mins = (dt.datetime.now() - t0).seconds // 60
         await say(f"🧪 Self-test done: {passed}/{total} passed in {mins} min.\nType !testtrail to see every step.")
         trail("SELFTEST", f"{passed}/{total} passed")
