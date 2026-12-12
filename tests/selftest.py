@@ -5,6 +5,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("AGENT_TEST", "1")
 import agent  # noqa: E402
 from claude_agent_sdk import ClaudeSDKClient, ResultMessage, create_sdk_mcp_server, tool  # noqa: E402
 

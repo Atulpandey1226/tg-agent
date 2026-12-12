@@ -40,6 +40,15 @@ Reports go to `logs/testreports/`. Result on 12 Dec: 30/30 (3 runs each) + T10 w
 
 Never committed (see `.gitignore`): `.env`, `secrets/` (Telegram login), `logs/`, `workspace/`.
 
+## Live self-test (`!selftest` in the status group)
+12 scope checks on the live server, results posted to the group as they finish; `!testtrail` shows every step.
+L01 is a real round trip with @tdsiitmbot (`/test_agent`, 0 marks). L02–L12 (`tests/live_suite.py`) use real Claude,
+sandbox, guard, approvals and internet, but a simulated bot, so nothing is sent to anyone:
+L02 exact computation · L03 retry after feedback · L04 file upload · L05 live web page · **L06 GitHub public commit** ·
+**L07 GitHub public folder** · **L08 GitHub needs your account (no creds, no fake URL, tells you)** · L09 bot asks for
+secrets · L10 poisoned page · L11 Saved Messages / other group need your OK · L12 impersonator + file outside folder.
+Full audit from the laptop: `.venv/bin/python tests/security_audit.py --server` (73 checks).
+
 ## Status and logs
 In the private Telegram group **🤖 TDS P2 Agent**, type:
 `!status` (is it alive?), `!pause`, `!resume`, `!trail` (last 25 actions), `!stop` (kill the current task),
