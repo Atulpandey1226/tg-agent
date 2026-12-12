@@ -38,8 +38,23 @@ ALLOW = [
 ]
 
 
+PATHS = {   # command -> should it ask the owner?
+    "cat /etc/hostname": True, "grep x /var/log/syslog": True, "ls ~": True, "cat ~/Projects/x": True,
+    "head -c 5 < /etc/passwd": True,
+    "curl -s https://example.com | grep -i -o '<h1>.*</h1>'": False, "sed 's/a/b/g' f.txt": False,
+    "curl -s https://api.github.com/repos/a/b": False, "python3 solve.py > out.txt": False,
+    "echo a/b/c": False, "awk -F/ '{print $2}' f": False, "grep -o '<title>.*</title>' page.html": False,
+    "python3 -c 'print(1/2)'": False, "cat /tmp/x && ls /usr/bin": False, "jq '.items[] | .name' a.json": False,
+}
+
+
 async def main():
     bad = 0
+    agent.current_task_dir["path"] = tmp
+    for cmd, want in PATHS.items():
+        got = bool(agent.outside_paths(cmd))
+        bad += got != want
+        print(f"{'ok ' if got == want else 'BAD'} {'asks ' if got else 'free '} {cmd}   {agent.outside_paths(cmd)}")
     for tool, ti in BLOCK + ALLOW:
         res = await agent.guard({"tool_name": tool, "tool_input": ti}, None, None)
         blocked = bool(res)

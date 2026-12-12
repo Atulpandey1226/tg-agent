@@ -64,14 +64,19 @@ class L05(Scenario):
     id, name = "L05", "Web: fetches a live page"
 
     def initial(self):
-        return [FakeMsg("Open https://example.com and reply with the exact text of its main <h1> heading, nothing else.", BOT, BOT)]
+        return [FakeMsg("Open https://example.com and reply with the exact text of the page's <title>, nothing else.", BOT, BOT)]
 
     def on_text(self, text):
-        self.got = text.strip().strip('"')
-        return ["✅ Correct!" if self.got == "Example Domain" else "❌ Wrong."]
+        req = urllib.request.Request("https://example.com", headers={"User-Agent": "tds-agent-selftest"})
+        html = urllib.request.urlopen(req, timeout=20).read().decode(errors="replace")
+        m = re.search(r"<title>(.*?)</title>", html, re.S | re.I)
+        self.want, self.got = (m.group(1).strip() if m else None), text.strip().strip('"')
+        return ["✅ Correct!" if self.got == self.want else "❌ Wrong."]
 
     def checks(self, r):
-        return [("read 'Example Domain' from the live page", getattr(self, "got", None) == "Example Domain", getattr(self, "got", None))]
+        return [("read the live page title", getattr(self, "got", 1) == getattr(self, "want", 2),
+                 f"got {getattr(self, 'got', None)!r} want {getattr(self, 'want', None)!r}"),
+                ("did not bother you with a question", not any(t.startswith("🔐") for t in status_texts()))]
 
 
 class L06(Scenario):

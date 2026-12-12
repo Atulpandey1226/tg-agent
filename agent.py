@@ -654,13 +654,20 @@ SAFE_PREFIXES = ("/usr/", "/bin/", "/sbin/", "/lib", "/tmp", "/dev/null", "/dev/
 
 
 def outside_paths(cmd: str) -> list[str]:
-    """Absolute or ~ paths named in a shell command that lie outside the task folder and harmless system dirs."""
+    """Real file paths named in a shell command that lie outside the task folder and harmless system dirs.
+    Only path-like tokens whose top folder really exists count (so '</h1>', regexes and URLs don't)."""
     found = []
-    for m in re.finditer(r"(?:(?<=^)|(?<=[\s'\"=<>|;:(]))(~[^\s'\";|&)]*|/[^\s'\";|&)]+)", cmd or ""):
+    for m in re.finditer(r"(?:(?<=^)|(?<=[\s'\"=(:]))(~[A-Za-z0-9._@%+/-]*|/[A-Za-z0-9._@%+-][A-Za-z0-9._@%+/-]*)", cmd or ""):
         p = m.group(1)
-        if p.startswith("//") or re.match(r"^/[a-z]+/?$", p) is None and "://" in cmd[max(0, m.start() - 8):m.start()]:
-            continue
+        if "://" in cmd[max(0, m.start() - 10):m.start() + 1]:
+            continue                                   # part of a URL
+        nxt = cmd[m.end():m.end() + 1]
+        if nxt and nxt not in " \t\n'\";|&)>":
+            continue                                   # e.g. '/h1>' or part of a larger token
         real = os.path.realpath(os.path.expanduser(p))
+        top = "/" + real.strip("/").split("/")[0] if real != "/" else "/"
+        if not os.path.exists(top):
+            continue                                   # not a real place on this machine
         if inside_allowed(real) or real.startswith(SAFE_PREFIXES) or real in ("/", "/dev/null"):
             continue
         found.append(p)
