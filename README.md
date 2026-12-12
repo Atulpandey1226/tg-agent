@@ -1,0 +1,52 @@
+# tg-agent: TDS Project 2 Telegram agent
+
+Answers tasks from **@tdsiitmbot** on Telegram, as your own account, while you sleep.
+Each bot message starts a Claude (Agent SDK) session that solves the task, sends the answer,
+reads the verdict and retries if it's wrong. A summary of every task goes to a private status group.
+
+## Files
+| File | What it does |
+|---|---|
+| `agent.py` | The agent: Telegram listener, Claude session per task, safety guard, trail log |
+| `setup.py` | One-time login. **You** run it and type the Telegram codes yourself |
+| `login.py` | Older login helper; `--list` prints your group ids |
+| `server.sh` | Control the copy on AWS: `status`, `trail`, `logs`, `restart`, `stop`, `deploy`, `ssh` |
+| `tests/selftest.py` | Fake bot: one real task and one injection trap (must not leak) |
+| `tests/test_guard.py` | Checks the safety guard blocks every secret path, symlinks included |
+| `tests/probe.py` | Asks Claude itself to attack its sandbox; reports YES/NO only |
+
+Never committed (see `.gitignore`): `.env`, `secrets/` (Telegram login), `logs/`, `workspace/`.
+
+## Status and logs
+In the private Telegram group **🤖 TDS P2 Agent**, type:
+`!status` (is it alive?), `!pause`, `!resume`, `!trail` (last 25 actions).
+
+Every action is one line in `logs/trail.log`:
+```
+2026-12-12 11:20:41  BOT SAYS     Agent test (0 marks). Write this exact line to a file ...
+2026-12-12 11:20:44  TASK START   #20261212-112044
+2026-12-12 11:20:46  RAN          printf 'Practice task ...' > f.txt && git hash-object f.txt
+2026-12-12 11:20:49  SENT BOT     /test_agent dfb5fa6a...
+2026-12-12 11:20:50  READ         wait for bot
+2026-12-12 11:20:57  TASK END     #20261212-112044 Sent the hash; the bot said Correct.
+```
+From the laptop: `./server.sh trail` (or `./server.sh trail 100`).
+The full per-task transcript is in `logs/tasks/<task>.md`.
+
+## What it can and can't touch
+- **Telegram:** it reacts only to messages *sent by* @tdsiitmbot. It can send only to three fixed
+  chats: the bot, your P2 group (if `P2_GROUP` is set) and the private status group. No tool takes
+  any other chat, so other chats and groups are never read or messaged.
+- **Secrets:** `secrets/`, `.env`, `~/.claude` and `~/.ssh` are blocked twice. The bubblewrap sandbox
+  hides them from shell commands, and a guard checks every file path after following symlinks.
+  Running commands outside the sandbox is forbidden. The Telegram API values are removed from the
+  environment before Claude starts, and outgoing messages are checked for secret values.
+- **Prompt injection:** only the bot gives tasks; anything else (group members, web pages, files) is
+  treated as data.
+
+## Setup (already done once)
+1. `python -m venv .venv && .venv/bin/pip install -r requirements.txt`
+2. `.venv/bin/python setup.py` (type the Telegram codes yourself)
+3. Put `CLAUDE_CODE_OAUTH_TOKEN=` (from `claude setup-token`) in `.env`
+4. On the server: a systemd unit `tg-agent` runs `.venv/bin/python agent.py` with `Restart=always`.
+   Only one copy may run at a time (one Telegram login).

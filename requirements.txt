@@ -1,0 +1,3 @@
+claude-agent-sdk>=0.2.193
+telethon>=1.46
+python-dotenv
