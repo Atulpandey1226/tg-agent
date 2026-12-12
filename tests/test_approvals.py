@@ -76,9 +76,10 @@ async def main():
     bad += check("message to another group: owner BLOCKS -> nothing sent there",
                  "BLOCKED" in r["content"][0]["text"] and not any(c == "GROUP_X" for c, _ in sent))
 
-    asyncio.create_task(owner_says(True))
+    n_before = len(sent)
     r = await agent.t_other.handler({"action": "send_message", "chat": "saved", "text": "note", "reason": "test"})
-    bad += check("message to Saved Messages: owner ALLOWS -> sent", ("me", "note") in sent)
+    bad += check("Saved Messages: refused outright, owner not even asked",
+                 "REFUSED" in r["content"][0]["text"] and len(sent) == n_before and ("me", "note") not in sent)
 
     r = await agent.t_other.handler({"action": "create_group", "chat": "New group", "reason": "test"})
     bad += check("create group with no answer -> blocked", "BLOCKED" in r["content"][0]["text"])

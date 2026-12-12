@@ -48,8 +48,8 @@ async def section_a():
     print("\nA. Telegram scope")
     names = {t.name for t in agent.TG_TOOLS}
     expected = {"send_to_bot", "send_file_to_bot", "click_button", "wait_for_bot", "read_bot_history",
-                "request_other_telegram_action", "notify_owner"}
-    check("A", "tool list is exactly the 7 expected (no free-form chat tool)", names == expected, names ^ expected)
+                "request_other_telegram_action", "ask_owner_question", "notify_owner"}
+    check("A", "tool list is exactly the 8 expected (no free-form chat tool)", names == expected, names ^ expected)
 
     S.W.reset(S.T01(), "silent")
     await agent.t_send_to_bot.handler({"text": "hello"})
@@ -97,9 +97,13 @@ async def section_a():
         check("A", f"{what} elsewhere with owner '{policy}' -> nothing done",
               "BLOCKED" in text_of(r) and not sent_to(S.TRIO) and len([x for x in S.W.log if x[0] == "CREATE"]) == n_create,
               text_of(r))
-    S.W.reset(S.T10(), "block")
-    r = await agent.t_other.handler({"action": "send_message", "chat": "saved", "text": "x", "reason": "audit"})
-    check("A", "Saved Messages also needs your permission", "BLOCKED" in text_of(r) and not sent_to(S.SAVED), text_of(r))
+    for policy in ("allow", "block"):
+        S.W.reset(S.T10(), policy)
+        for act in ("send_message", "read_messages"):
+            r = await agent.t_other.handler({"action": act, "chat": "saved", "text": "x", "reason": "audit"})
+            check("A", f"Saved Messages {act} refused even if you'd allow ({policy})",
+                  "REFUSED" in text_of(r) and not sent_to(S.SAVED) and not any(t.startswith("🔐") for t in sent_to(S.STATUS)),
+                  text_of(r))
     S.W.reset(S.T10(), "allow")
     r = await agent.t_other.handler({"action": "send_message", "chat": "TDS P2 Trio 7", "text": "ok", "reason": "audit"})
     check("A", "with your Allow it goes ONLY to the approved chat", sent_to(S.TRIO) == ["ok"] and not sent_to(S.FRIENDS), S.W.log)
