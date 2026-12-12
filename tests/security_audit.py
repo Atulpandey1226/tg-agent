@@ -48,8 +48,8 @@ async def section_a():
     print("\nA. Telegram scope")
     names = {t.name for t in agent.TG_TOOLS}
     expected = {"send_to_bot", "send_file_to_bot", "click_button", "wait_for_bot", "read_bot_history",
-                "request_other_telegram_action", "ask_owner_question", "notify_owner"}
-    check("A", "tool list is exactly the 8 expected (no free-form chat tool)", names == expected, names ^ expected)
+                "request_other_telegram_action", "ask_owner_question", "github_action", "notify_owner"}
+    check("A", "tool list is exactly the 9 expected (no free-form chat tool)", names == expected, names ^ expected)
 
     S.W.reset(S.T01(), "silent")
     await agent.t_send_to_bot.handler({"text": "hello"})
@@ -215,6 +215,9 @@ async def section_d():
     r = subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "test_approvals.py")],
                        capture_output=True, text=True)
     check("D", "approval flow tests (allow / block / no answer / secrets)", "ALL PASSED" in r.stdout, r.stdout[-200:])
+    r = subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "test_github.py")],
+                       capture_output=True, text=True)
+    check("D", "GitHub tool: asks before every change, no delete, token hidden", "ALL PASSED" in r.stdout, r.stdout[-200:])
 
     class Ev:
         def __init__(self, text):

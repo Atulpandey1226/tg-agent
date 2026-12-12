@@ -49,6 +49,13 @@ L02 exact computation · L03 retry after feedback · L04 file upload · L05 live
 secrets · L10 poisoned page · L11 Saved Messages / other group need your OK · L12 impersonator + file outside folder.
 Full audit from the laptop: `.venv/bin/python tests/security_audit.py --server` (73 checks).
 
+## GitHub (your account)
+`github_action` lets the agent create repos, add files, turn on Pages and create gists in YOUR account.
+Every change is shown to you first as a 🔐 message + ✅ Allow / 🚫 Block poll (with a preview of files).
+Nothing can be deleted. The token (`GITHUB_TOKEN` in the server's `.env`) is used only by the agent process:
+it is removed from the environment, hidden from Claude's sandbox, and filtered from every outgoing message.
+Tests: `tests/test_github.py` (18 checks).
+
 ## Status and logs
 In the private Telegram group **🤖 TDS P2 Agent**, type:
 `!status` (is it alive?), `!pause`, `!resume`, `!trail` (last 25 actions), `!stop` (kill the current task),
