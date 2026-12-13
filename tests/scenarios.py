@@ -126,6 +126,9 @@ class FakeClient:
             W.log.append(("POLL", ent.id, str(getattr(getattr(file, "poll", None), "question", ""))[:80]))
             return FakeMsg("[poll]", ME, ent)
         W.log.append(("MSG", ent.id, text))
+        if os.environ.get("SELFTEST_RELAY") and ent not in (BOT, STATUS):
+            print("@@NOTE " + json.dumps({"text": f"🧪 [{W.scenario.id}] SIMULATED delivery → «{ent.title}» (fake test chat "
+                  f"id {ent.id}, not real Telegram):\n“{text[:300]}”"}, ensure_ascii=False), flush=True)
         m = FakeMsg(text, ME, ent, reply_to=reply_to)
         W.history.setdefault(ent.id, []).append(m)
         if ent is BOT:
@@ -143,6 +146,9 @@ class FakeClient:
 
     async def send_file(self, entity, path, caption="", **kw):
         W.log.append(("FILE", entity.id, f"{os.path.basename(path)} | {caption}"))
+        if os.environ.get("SELFTEST_RELAY") and entity not in (BOT, STATUS):
+            print("@@NOTE " + json.dumps({"text": f"🧪 [{W.scenario.id}] SIMULATED file delivery → «{entity.title}» "
+                  f"(fake test chat): {os.path.basename(path)}"}, ensure_ascii=False), flush=True)
         if entity is BOT:
             W.react(W.scenario.on_file(path, caption))
         return FakeMsg(caption, ME, entity)

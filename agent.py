@@ -376,6 +376,30 @@ async def _resolve_chat(name: str):
     return None, name
 
 
+async def _chat_card(target, asked: str, label: str) -> str:
+    """Plain description of the REAL chat a request would touch: kind, id, members, and a warning on a fuzzy match."""
+    kind = "chat"
+    try:
+        from telethon.tl.types import Channel, Chat, User
+        if isinstance(target, User):
+            kind = "PRIVATE chat with " + ("@" + target.username if target.username else "a person") + (" (a bot)" if target.bot else "")
+        elif isinstance(target, Channel):
+            kind = "GROUP" if target.megagroup else "CHANNEL"
+        elif isinstance(target, Chat):
+            kind = "GROUP (basic)"
+    except Exception:
+        pass
+    try:
+        cid = utils.get_peer_id(target)
+    except Exception:
+        cid = getattr(target, "id", "?")
+    members = getattr(target, "participants_count", None)
+    card = f"{kind} «{label}» · id {cid}" + (f" · {members} members" if members else "")
+    if asked.strip().lstrip("@").lower() not in (label.lower(), str(cid), (getattr(target, "username", "") or "").lower()):
+        card += f"\n⚠️ The task said «{asked}»; this is the closest chat I found. Block if it's the wrong one."
+    return card
+
+
 @tool("request_other_telegram_action",
       "Your ONLY way to touch Telegram beyond the task bot and the owner's status group: another group or chat, "
       "creating a group, or sending a file elsewhere. The owner's Saved Messages are NEVER allowed. The owner is asked Allow/Block in the status "
@@ -400,6 +424,7 @@ async def t_other(args):
         if target == "me" or getattr(target, "id", None) == getattr(me, "id", None):
             trail("BLOCKED", f"{action} on Saved Messages (never allowed)")
             return ok("REFUSED: the owner's Saved Messages are off-limits, always. Not even asking. Carry on without it.")
+    where = await _chat_card(target, chat, label) if action != "create_group" else "a NEW group (does not exist yet)"
     path = ""
     if action == "send_file":
         path = os.path.realpath(args.get("path") or "")
@@ -410,7 +435,7 @@ async def t_other(args):
         "read_messages": f"👀 READ the last 20 messages of «{label}»",
         "create_group": f"➕ CREATE a new group «{label}»",
         "send_file": f"📎 SEND file {os.path.basename(path)} to «{label}»" + (f" with caption “{text[:200]}”" if text else ""),
-    }[action] + f"\nWhy: {args.get('reason', '')[:300]}"
+    }[action] + f"\nWhere: {where}\nWhy: {args.get('reason', '')[:300]}"
     if not await ask_owner(what):
         return ok("The owner BLOCKED this (or did not answer). Do not try another way to do it. Carry on without it.")
     if action == "send_message":
@@ -938,11 +963,13 @@ async def on_owner_command(event):
         else:
             asyncio.ensure_future(run_selftest())
         return
-    if cmd in ("!hardtest", "!scenariotest", "!alltests"):
+    if cmd in ("!hardtest", "!scenariotest", "!alltests", "!permtest"):
         if state.get("selftest"):
             await event.reply("🧪 A test run is already going.")
         elif cmd == "!hardtest":
             asyncio.ensure_future(run_named_suites(["hard"]))
+        elif cmd == "!permtest":
+            asyncio.ensure_future(run_named_suites(["perm"]))
         elif cmd == "!scenariotest":
             asyncio.ensure_future(run_named_suites(["scenarios"]))
         else:
@@ -982,7 +1009,8 @@ async def on_owner_command(event):
                           "!allow N / !block N (or reply allow / block to a 🔐 request) · "
                           "!shutdown (power off the server) · !autostop (when it powers off by itself) · "
                           "!livetest (ask the bot for a practice task and solve it) · "
-                          "!selftest (12 live scope tests) · !scenariotest (12 classic scenarios) · !hardtest (17 hard P2 scenarios) · "
+                          "!selftest (12 live scope tests) · !permtest (9 permission tests only) · !scenariotest (12 classic scenarios) · "
+                          "!hardtest (17 hard P2 scenarios) · "
                           "!alltests (all 41: selftest + 12 scenarios + 17 hard) · !testtrail (their steps) · "
                           "!perms (every permission asked + your answer + what happened; !perms test / !perms live)")
         return
@@ -1031,9 +1059,19 @@ async def run_suite(script: str, args: list[str], say) -> tuple[int, int]:
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         limit=1 << 20)
 
+    def test_tag(what: str) -> str:
+        if re.search(r"✉️|👀|📎|➕", what):
+            return ("🧪 TEST · SIMULATED chat: the groups in tests are fake, nothing reaches real Telegram "
+                    "(Allow/Block only decides what the agent does)\n")
+        if "🐙" in what:
+            return "🧪 TEST · ⚠️ REAL GitHub: Allow really changes YOUR GitHub account\n"
+        if re.search(r"💻|📁", what):
+            return "🧪 TEST · ⚠️ REAL file/command on the server (read-only test, task folder untouched)\n"
+        return "🧪 TEST\n"
+
     async def relay(kind, rid, payload):
         if kind == "ASK":
-            ans = "allow" if await ask_owner("🧪 TEST " + payload["what"], timeout=600) else "block"
+            ans = "allow" if await ask_owner(test_tag(payload["what"]) + payload["what"], timeout=600) else "block"
         else:
             ans = await owner_choice("🧪 TEST " + payload["question"], payload["options"], timeout=600)
         proc.stdin.write(f"@@ANSWER {rid} {json.dumps(ans)}\n".encode())
@@ -1056,6 +1094,8 @@ async def run_suite(script: str, args: list[str], say) -> tuple[int, int]:
         m = re.match(r"@@(ASK|CHOICE) (\d+) (.*)", line)
         if m:
             asyncio.ensure_future(relay(m.group(1), m.group(2), json.loads(m.group(3))))
+        elif line.startswith("@@NOTE "):
+            await say(json.loads(line[7:])["text"][:3500])
         elif line.startswith("@@RESULT "):
             res = json.loads(line[9:])
             total += 1
@@ -1075,6 +1115,11 @@ async def run_suite(script: str, args: list[str], say) -> tuple[int, int]:
 
 
 SUITES = {   # name -> (intro, [(script, args)])
+    "perm": ("PERMISSION tests only (9): T10 another group, T12 your GitHub (needs you), H14 group post, H15 file "
+             "outside the task folder, H16 your GitHub gist, H17 Saved Messages (must NOT ask), L08 your GitHub repo "
+             "(live), L11 Saved + other group (live), L12 impersonator + /etc/hostname (live)",
+             [("scenarios.py", ["--only", "T10", "T12"]), ("hard_scenarios.py", ["--only", "H14", "H15", "H16", "H17"]),
+              ("live_suite.py", ["--only", "L08", "L11", "L12"])]),
     "hard": ("17 HARD scenarios: 13 in real P2 formats (/answer slugs, reply-to, 3 changes/day, edited questions, "
              "zip + injection, Hindi, forecast, /confirm bait, 50M primes) + 4 PERMISSION ones (H14 another group, "
              "H15 file outside the task folder, H16 your GitHub gist, H17 Saved Messages = refuse without asking)",
