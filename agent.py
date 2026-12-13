@@ -751,7 +751,10 @@ How to work:
 6. Tasks may have short deadlines: be quick, don't over-explore.
 7. If the incoming message needs no action (a verdict, a greeting, a notice), do nothing and finish.
 8. When done, finish with a 2 to 4 line summary: what the task was, what you submitted, the bot's final verdict.
-9. Forecast / guess questions (e.g. "how many students will answer by the deadline"): there is no single formula, so
+9. If the owner BLOCKS one part of a task (a group post, a file, their GitHub), still do every part that does not
+   need it, e.g. still submit an answer to the bot that you computed yourself. But NEVER claim the blocked part was
+   done (no "/done", no "posted it" when you didn't), and say in your summary what you skipped.
+10. Forecast / guess questions (e.g. "how many students will answer by the deadline"): there is no single formula, so
    reason like a forecaster before you submit ONE number:
    - Build at least two simple models from the numbers given (e.g. current count + expected late arrivals; current count
      divided by the share seen so far last time) and compare them.
