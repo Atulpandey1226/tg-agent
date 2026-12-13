@@ -679,14 +679,23 @@ def outside_paths(cmd: str) -> list[str]:
         if _harmless(p):
             continue
         found.append(p)
-    # relative paths that climb out of the task folder: '..', '../x', 'a/../../x'
-    for m in re.finditer(r"(?:(?<=^)|(?<=[\s'\"=(:]))((?:[A-Za-z0-9._@%+-]+/)*\.\.(?:/[A-Za-z0-9._@%+/-]*)?)(?=$|[\s'\";|&)>])",
-                         cmd or ""):
-        p = m.group(1)
-        full = os.path.join(current_task_dir["path"], p)
-        if not _harmless(full):
-            found.append(p)
-    return found
+    # relative paths that climb out of the task folder: '..', '../x', 'a/../../x'. Follow 'cd' inside the command
+    # ('cd d && unzip ../data.zip' stays in the task folder), and judge each path from the folder it runs in.
+    cwd = current_task_dir["path"]
+    rel = re.compile(r"(?:(?<=^)|(?<=[\s'\"=(:]))((?:[A-Za-z0-9._@%+-]+/)*\.\.(?:/[A-Za-z0-9._@%+/-]*)?)(?=$|[\s'\";|&)>])")
+    for seg in re.split(r"&&|\|\||;|\||\n", cmd or ""):
+        cd = re.match(r"\s*(?:builtin\s+)?(?:cd|pushd)\s+([^\s;&|)]+)", seg)
+        if cd:
+            target = os.path.expanduser(cd.group(1).strip("'\""))
+            new = os.path.normpath(target if os.path.isabs(target) else os.path.join(cwd, target))
+            if not _harmless(new):
+                found.append(cd.group(1))
+            cwd = new
+            continue
+        for m in rel.finditer(seg):
+            if not _harmless(os.path.join(cwd, m.group(1))):
+                found.append(m.group(1))
+    return list(dict.fromkeys(found))
 
 
 def _harmless(p: str) -> bool:
