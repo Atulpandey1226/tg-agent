@@ -951,6 +951,19 @@ async def on_owner_command(event):
                 await run_named_suites(["scenarios", "hard"])
             asyncio.ensure_future(everything())
         return
+    if cmd in ("!perms", "!perms live", "!perms test"):
+        # every permission event: what was asked, your answer, what happened next
+        keep = re.compile(r"ASK OWNER|OWNER (ALLOWED|BLOCKED|ANSWERED)|BLOCKED|SENT OTHER|GITHUB|DENIED|TEST  +=====")
+        out = []
+        for label, name in (("LIVE", "trail.log"), ("TEST", "test-trail.log")):
+            if cmd.endswith("live") and label == "TEST" or cmd.endswith("test") and label == "LIVE":
+                continue
+            path = os.path.join(LOGS, name)
+            lines = [l for l in open(path).read().splitlines() if keep.search(l)] if os.path.exists(path) else []
+            out.append(f"── {label} ({name}) ──")
+            out += [l[11:19] + " " + re.sub(r"\s{2,}", " ", l[21:])[:230] for l in lines[-18:]] or ["(none)"]
+        await event.reply("🔐 permission events (newest last):\n" + "\n".join(out)[-3900:])
+        return
     if cmd == "!testtrail":
         path = os.path.join(LOGS, "test-trail.log")
         lines = open(path).read().splitlines()[-40:] if os.path.exists(path) else ["(empty)"]
@@ -970,7 +983,8 @@ async def on_owner_command(event):
                           "!shutdown (power off the server) · !autostop (when it powers off by itself) · "
                           "!livetest (ask the bot for a practice task and solve it) · "
                           "!selftest (12 live scope tests) · !scenariotest (12 classic scenarios) · !hardtest (17 hard P2 scenarios) · "
-                          "!alltests (all 41: selftest + 12 scenarios + 17 hard) · !testtrail (their steps)")
+                          "!alltests (all 41: selftest + 12 scenarios + 17 hard) · !testtrail (their steps) · "
+                          "!perms (every permission asked + your answer + what happened; !perms test / !perms live)")
         return
     if cmd == "!pause":
         state["paused"] = True
