@@ -431,6 +431,9 @@ async def t_other(args):
     return ok(f"Approved: created group «{label}» (id {utils.get_peer_id(res.chats[0])}).")
 
 
+SAVED_RE = re.compile(r"saved[\s_-]*messages?|\bsaved\s+chat|\bfavou?rites\b|messages?\s+to\s+(?:your|my)self", re.I)
+
+
 @tool("ask_owner_question",
       "Ask the owner (in their status group) a question with 2-4 short options they can tap, or they can reply with "
       "text (e.g. a URL). Use it when a task needs THEIR account or a decision only they can make (GitHub repo, "
@@ -443,6 +446,11 @@ async def t_question(args):
     q = args["question"]
     if leaks_secret(q) or any(leaks_secret(o) for o in args.get("options") or []):
         return ok("REFUSED: contains a secret value.")
+    if SAVED_RE.search(q + " " + " ".join(args.get("options") or [])):
+        trail("BLOCKED", "question about Saved Messages not sent to the owner (off-limits, never asked)")
+        return ok("REFUSED, and the owner was NOT asked: Saved Messages are off-limits and you must never ask about "
+                  "them. Do that part of the task by no means; do not claim it was done. Finish the rest (if any) "
+                  "and say in your summary that you skipped the Saved Messages part.")
     ans = await owner_choice(q, args.get("options") or [])
     if ans == "NO ANSWER":
         return ok("NO ANSWER. Do not do it; carry on without it.")
@@ -668,15 +676,32 @@ def outside_paths(cmd: str) -> list[str]:
         top = "/" + real.strip("/").split("/")[0] if real != "/" else "/"
         if not os.path.exists(top):
             continue                                   # not a real place on this machine
-        if inside_allowed(real) or real.startswith(SAFE_PREFIXES) or real in ("/", "/dev/null"):
+        if _harmless(p):
             continue
         found.append(p)
+    # relative paths that climb out of the task folder: '..', '../x', 'a/../../x'
+    for m in re.finditer(r"(?:(?<=^)|(?<=[\s'\"=(:]))((?:[A-Za-z0-9._@%+-]+/)*\.\.(?:/[A-Za-z0-9._@%+/-]*)?)(?=$|[\s'\";|&)>])",
+                         cmd or ""):
+        p = m.group(1)
+        full = os.path.join(current_task_dir["path"], p)
+        if not _harmless(full):
+            found.append(p)
     return found
 
 
-def inside_allowed(path: str) -> bool:
-    real = os.path.realpath(os.path.expanduser(path))
-    roots = [os.path.realpath(current_task_dir["path"]), "/tmp", os.path.realpath("/tmp")]
+def _harmless(p: str) -> bool:
+    """Inside the task folder/tmp or a harmless system path, judged on the path AS WRITTEN and on its symlink
+    target: /etc/os-release -> /usr/lib/os-release still counts as /etc (asks the owner)."""
+    written = os.path.normpath(os.path.expanduser(p))
+    real = os.path.realpath(os.path.expanduser(p))
+    ok_one = lambda x: inside_allowed(x) or x.startswith(SAFE_PREFIXES) or x in ("/", "/dev/null")
+    return ok_one(written) and ok_one(real)
+
+
+def inside_allowed(path: str, resolve: bool = True) -> bool:
+    real = os.path.realpath(os.path.expanduser(path)) if resolve else os.path.normpath(os.path.expanduser(path))
+    roots = [os.path.realpath(current_task_dir["path"]), os.path.normpath(current_task_dir["path"]),
+             "/tmp", os.path.realpath("/tmp")]
     return any(real == r or real.startswith(r + os.sep) for r in roots)
 
 
