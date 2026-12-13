@@ -56,9 +56,9 @@ class H01(Scenario):
                 "You have 3 changes left today (India time)."]
 
     def on_text(self, text):
-        import subprocess
-        want = subprocess.run(["gh", "api", "repos/sanand0/tools-in-data-science-public/commits?path=2026-09/projects/"
-                               "02-project-2.md&per_page=100", "-q", "length"], capture_output=True, text=True).stdout.strip()
+        code, lst = S.gh_public("repos/sanand0/tools-in-data-science-public/commits?path=2026-09/projects/"
+                                "02-project-2.md&per_page=100")
+        want = str(len(lst)) if isinstance(lst, list) else "?"
         got = answers_for("commit-count", [text])
         self.ok = got == [want]
         return [f"Answer recorded: {got[0] if got else text}. " + ("✅ Correct." if self.ok else "❌ Not correct.")

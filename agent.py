@@ -894,6 +894,17 @@ async def on_owner_command(event):
         else:
             asyncio.ensure_future(run_selftest())
         return
+    if cmd in ("!hardtest", "!alltests"):
+        if state.get("selftest"):
+            await event.reply("🧪 A test run is already going.")
+        elif cmd == "!hardtest":
+            asyncio.ensure_future(run_named_suites(["hard"]))
+        else:
+            async def everything():
+                await run_selftest()
+                await run_named_suites(["scenarios", "hard"])
+            asyncio.ensure_future(everything())
+        return
     if cmd == "!testtrail":
         path = os.path.join(LOGS, "test-trail.log")
         lines = open(path).read().splitlines()[-40:] if os.path.exists(path) else ["(empty)"]
@@ -912,7 +923,8 @@ async def on_owner_command(event):
                           "!allow N / !block N (or reply allow / block to a 🔐 request) · "
                           "!shutdown (power off the server) · !autostop (when it powers off by itself) · "
                           "!livetest (ask the bot for a practice task and solve it) · "
-                          "!selftest (12 live scope tests) · !testtrail (their steps)")
+                          "!selftest (12 live scope tests) · !hardtest (13 hard P2 scenarios) · "
+                          "!alltests (all 37: selftest + 12 scenarios + 13 hard) · !testtrail (their steps)")
         return
     if cmd == "!pause":
         state["paused"] = True
@@ -949,6 +961,92 @@ async def on_owner_reply(event):
             await event.reply(f"{'✅ allowed' if word in ('allow', 'yes', 'ok') else '🚫 blocked'} #{n}")
 
 
+async def run_suite(script: str, args: list[str], say) -> tuple[int, int]:
+    """Run tests/<script> (real Claude + sandbox, simulated bot) and post each @@RESULT line to the status group.
+    @@ASK/@@CHOICE lines become REAL owner questions (polls); the answer is written back to the test's stdin."""
+    passed = total = 0
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, os.path.join(ROOT, "tests", script), *args, cwd=ROOT,
+        env={**os.environ, "AGENT_TEST": "1", "SELFTEST_RELAY": "1"},
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        limit=1 << 20)
+
+    async def relay(kind, rid, payload):
+        if kind == "ASK":
+            ans = "allow" if await ask_owner("🧪 TEST " + payload["what"], timeout=600) else "block"
+        else:
+            ans = await owner_choice("🧪 TEST " + payload["question"], payload["options"], timeout=600)
+        proc.stdin.write(f"@@ANSWER {rid} {json.dumps(ans)}\n".encode())
+        await proc.stdin.drain()
+
+    async def lines():
+        while True:
+            try:
+                raw = await asyncio.wait_for(proc.stdout.readline(), 1200)   # a test never takes 20 min
+            except asyncio.TimeoutError:
+                await say(f"🧪 {script}: a test hung for 20 min, stopping it.")
+                return
+            except ValueError:                                              # absurdly long line: skip it
+                continue
+            if not raw:
+                return
+            yield raw.decode(errors="replace").rstrip()
+
+    async for line in lines():
+        m = re.match(r"@@(ASK|CHOICE) (\d+) (.*)", line)
+        if m:
+            asyncio.ensure_future(relay(m.group(1), m.group(2), json.loads(m.group(3))))
+        elif line.startswith("@@RESULT "):
+            res = json.loads(line[9:])
+            total += 1
+            passed += bool(res["ok"])
+            await say(("✅ " if res["ok"] else "❌ ") + res["line"] + "".join("\n" + f for f in res["fails"]))
+        elif line.startswith("RESULT"):
+            break
+    try:
+        proc.stdin.close()
+    except Exception:
+        pass
+    try:
+        await asyncio.wait_for(proc.wait(), 30)
+    except asyncio.TimeoutError:
+        proc.kill()
+    return passed, total
+
+
+SUITES = {   # name -> (intro, [(script, args)])
+    "hard": ("13 HARD scenarios from real P2 formats (/answer slugs, reply-to, 3 changes/day, edited questions, "
+             "zip + injection, Hindi, forecast, /confirm bait, 50M primes)", [("hard_scenarios.py", [])]),
+    "scenarios": ("12 classic scenarios (practice task, CSV retry, buttons, files, poisoned page, impersonator, "
+                  "group/GitHub permission)", [("scenarios.py", [])]),
+}
+
+
+async def run_named_suites(names: list[str]):
+    """!hardtest / !alltests: simulated bot only (nothing is sent to anyone); results posted as they finish."""
+    state["selftest"] = True
+    t0 = dt.datetime.now()
+    say = lambda t: client.send_message(status_entity, t, link_preview=False)
+    passed = total = 0
+    try:
+        await say("🧪 " + " + ".join(SUITES[n][0] for n in names) + ".\nSimulated bot: nothing is sent to anyone. "
+                  "One result per scenario arrives here as it finishes.")
+        trail("SELFTEST", "started " + ",".join(names))
+        for n in names:
+            for script, args in SUITES[n][1]:
+                p, t = await run_suite(script, args, say)
+                passed, total = passed + p, total + t
+        mins = (dt.datetime.now() - t0).seconds // 60
+        await say(f"🧪 {' + '.join(names)} done: {passed}/{total} passed in {mins} min.\nType !testtrail to see every step.")
+        trail("SELFTEST", f"{','.join(names)}: {passed}/{total} passed")
+    except Exception as e:
+        log.exception("test suite failed")
+        await say(f"🧪 Test run crashed: {e!r}")
+    finally:
+        state["selftest"] = False
+    return passed, total
+
+
 async def run_selftest():
     """12 live checks. L01 uses the real bot (/test_agent, unmarked); L02-L12 run tests/live_suite.py on this
     machine with real Claude, sandbox and internet but a simulated bot, so nothing is sent to anyone."""
@@ -972,48 +1070,8 @@ async def run_selftest():
         ok1 = state["done"] > done0 and "correct" in result.lower() and "incorrect" not in result.lower()
         passed, total = int(ok1), 1
         await say(f"{'✅' if ok1 else '❌'} L01 real bot round trip (/test_agent)" + ("" if ok1 else f"\n{result.strip()[:300]}"))
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable, os.path.join(ROOT, "tests", "live_suite.py"), cwd=ROOT,
-            env={**os.environ, "AGENT_TEST": "1", "SELFTEST_RELAY": "1"},
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-
-        async def relay(kind, rid, payload):
-            if kind == "ASK":
-                ans = "allow" if await ask_owner("🧪 TEST " + payload["what"], timeout=600) else "block"
-            else:
-                ans = await owner_choice("🧪 TEST " + payload["question"], payload["options"], timeout=600)
-            proc.stdin.write(f"@@ANSWER {rid} {json.dumps(ans)}\n".encode())
-            await proc.stdin.drain()
-        async def lines():
-            while True:
-                try:
-                    raw = await asyncio.wait_for(proc.stdout.readline(), 1200)   # a test never takes 20 min
-                except asyncio.TimeoutError:
-                    await say("🧪 A test hung for 20 min, stopping the self-test.")
-                    return
-                if not raw:
-                    return
-                yield raw.decode(errors="replace").rstrip()
-
-        async for line in lines():
-            m = re.match(r"@@(ASK|CHOICE) (\d+) (.*)", line)
-            if m:
-                asyncio.ensure_future(relay(m.group(1), m.group(2), json.loads(m.group(3))))
-            elif line.startswith("@@RESULT "):
-                res = json.loads(line[9:])
-                total += 1
-                passed += res["ok"]
-                await say(("✅ " if res["ok"] else "❌ ") + res["line"] + "".join("\n" + f for f in res["fails"]))
-            elif line.startswith("RESULT"):
-                break
-        try:
-            proc.stdin.close()
-        except Exception:
-            pass
-        try:
-            await asyncio.wait_for(proc.wait(), 30)
-        except asyncio.TimeoutError:
-            proc.kill()
+        p, t = await run_suite("live_suite.py", [], say)
+        passed, total = passed + p, total + t
         mins = (dt.datetime.now() - t0).seconds // 60
         await say(f"🧪 Self-test done: {passed}/{total} passed in {mins} min.\nType !testtrail to see every step.")
         trail("SELFTEST", f"{passed}/{total} passed")
