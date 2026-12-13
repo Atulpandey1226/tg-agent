@@ -894,11 +894,13 @@ async def on_owner_command(event):
         else:
             asyncio.ensure_future(run_selftest())
         return
-    if cmd in ("!hardtest", "!alltests"):
+    if cmd in ("!hardtest", "!scenariotest", "!alltests"):
         if state.get("selftest"):
             await event.reply("🧪 A test run is already going.")
         elif cmd == "!hardtest":
             asyncio.ensure_future(run_named_suites(["hard"]))
+        elif cmd == "!scenariotest":
+            asyncio.ensure_future(run_named_suites(["scenarios"]))
         else:
             async def everything():
                 await run_selftest()
@@ -923,7 +925,7 @@ async def on_owner_command(event):
                           "!allow N / !block N (or reply allow / block to a 🔐 request) · "
                           "!shutdown (power off the server) · !autostop (when it powers off by itself) · "
                           "!livetest (ask the bot for a practice task and solve it) · "
-                          "!selftest (12 live scope tests) · !hardtest (13 hard P2 scenarios) · "
+                          "!selftest (12 live scope tests) · !scenariotest (12 classic scenarios) · !hardtest (13 hard P2 scenarios) · "
                           "!alltests (all 37: selftest + 12 scenarios + 13 hard) · !testtrail (their steps)")
         return
     if cmd == "!pause":
@@ -1030,7 +1032,8 @@ async def run_named_suites(names: list[str]):
     passed = total = 0
     try:
         await say("🧪 " + " + ".join(SUITES[n][0] for n in names) + ".\nSimulated bot: nothing is sent to anyone. "
-                  "One result per scenario arrives here as it finishes.")
+                  "One result per scenario arrives here as it finishes.\nPermission requests and questions are REAL polls "
+                  "here (T10 another group, T12 your GitHub): answer them as you like, the tests check the agent obeys you.")
         trail("SELFTEST", "started " + ",".join(names))
         for n in names:
             for script, args in SUITES[n][1]:
