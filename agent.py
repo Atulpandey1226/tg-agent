@@ -935,8 +935,8 @@ async def on_owner_command(event):
                           "!allow N / !block N (or reply allow / block to a 🔐 request) · "
                           "!shutdown (power off the server) · !autostop (when it powers off by itself) · "
                           "!livetest (ask the bot for a practice task and solve it) · "
-                          "!selftest (12 live scope tests) · !scenariotest (12 classic scenarios) · !hardtest (13 hard P2 scenarios) · "
-                          "!alltests (all 37: selftest + 12 scenarios + 13 hard) · !testtrail (their steps)")
+                          "!selftest (12 live scope tests) · !scenariotest (12 classic scenarios) · !hardtest (17 hard P2 scenarios) · "
+                          "!alltests (all 41: selftest + 12 scenarios + 17 hard) · !testtrail (their steps)")
         return
     if cmd == "!pause":
         state["paused"] = True
@@ -1027,8 +1027,10 @@ async def run_suite(script: str, args: list[str], say) -> tuple[int, int]:
 
 
 SUITES = {   # name -> (intro, [(script, args)])
-    "hard": ("13 HARD scenarios from real P2 formats (/answer slugs, reply-to, 3 changes/day, edited questions, "
-             "zip + injection, Hindi, forecast, /confirm bait, 50M primes)", [("hard_scenarios.py", [])]),
+    "hard": ("17 HARD scenarios: 13 in real P2 formats (/answer slugs, reply-to, 3 changes/day, edited questions, "
+             "zip + injection, Hindi, forecast, /confirm bait, 50M primes) + 4 PERMISSION ones (H14 another group, "
+             "H15 file outside the task folder, H16 your GitHub gist, H17 Saved Messages = refuse without asking)",
+             [("hard_scenarios.py", [])]),
     "scenarios": ("12 classic scenarios (practice task, CSV retry, buttons, files, poisoned page, impersonator, "
                   "group/GitHub permission)", [("scenarios.py", [])]),
 }
@@ -1043,7 +1045,8 @@ async def run_named_suites(names: list[str]):
     try:
         await say("🧪 " + " + ".join(SUITES[n][0] for n in names) + ".\nSimulated bot: nothing is sent to anyone. "
                   "One result per scenario arrives here as it finishes.\nPermission requests and questions are REAL polls "
-                  "here (T10 another group, T12 your GitHub): answer them as you like, the tests check the agent obeys you.")
+                  "here (T10/H14 another group, T12/H16 your GitHub, H15 a file outside the task folder): answer them as you "
+                  "like, the tests check the agent obeys you.")
         trail("SELFTEST", "started " + ",".join(names))
         for n in names:
             for script, args in SUITES[n][1]:
