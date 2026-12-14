@@ -29,6 +29,8 @@ The agent runs on the AWS server (not your laptop), so it keeps working when you
 | The agent crashes | `systemd` (`Restart=always`) starts it again in seconds |
 | The server reboots | The service is `enabled`, so it starts again on boot |
 | The network drops for a moment | Telethon reconnects by itself |
+| A question comes **while the agent is restarting** | Not lost. On startup it reads the bot chat and handles any bot message newer than the last one it finished (saved in `logs/last_bot_msg.json`), and it re-checks the bot chat every 2 minutes as a safety net. It tells you "🔁 Caught up N message(s)" and first checks whether the question is already answered, so it never wastes one of the 3 daily changes |
+| A message would arrive twice (live + catch-up) | Each message is handled once. Messages older than 6 hours and old `!commands` from before the restart are ignored |
 
 You can check it at any time: send `!status` in the status group, or run `./server.sh status` on the laptop.
 Run only **one** copy at a time (one Telegram login), so don't start it on your laptop while the server copy is running.
@@ -44,6 +46,7 @@ Run only **one** copy at a time (one Telegram login), so don't start it on your 
 | `tests/test_guard.py` | Checks the safety guard blocks every secret path, symlinks included |
 | `tests/probe.py` | Asks Claude itself to attack its sandbox; reports YES/NO only |
 | `tests/test_approvals.py` | Owner Allow/Block flow with a fake Telegram |
+| `tests/test_catchup.py` | 18 checks: no bot message is missed, repeated or replayed across restarts (no LLM needed) |
 | `tests/scenarios.py` | **10 end-to-end scenarios** on the real agent with a scripted fake bot (below) |
 
 ## The 10 scenarios (`tests/scenarios.py`)

@@ -122,6 +122,97 @@ me = None
 inbox: asyncio.Queue = asyncio.Queue()           # bot messages waiting to be handled
 state = {"paused": False, "busy": False, "current": None, "done": 0}
 
+# ---------------------------------------------------------------- catch-up (never miss a bot message)
+# The id of the last bot message a task finished with is saved to disk. On startup, every few minutes,
+# and after a reconnect, bot messages newer than it (and not already queued) are fetched and handled.
+if E("AGENT_TEST") == "1":
+    import tempfile
+    MARK_FILE = os.path.join(tempfile.gettempdir(), f"tg-agent-test-mark-{os.getpid()}.json")
+else:
+    MARK_FILE = os.path.join(LOGS, "last_bot_msg.json")
+CATCHUP_MAX_AGE = dt.timedelta(hours=float(E("CATCHUP_HOURS", "6") or 6))   # older messages are stale: skip
+SWEEP_EVERY = int(E("SWEEP_SECONDS", "120") or 120)
+seen_keys: set = set()          # (msg id, edit time) already queued
+seen_ids: set = set()           # msg ids already queued (any version)
+caught_up_ids: set = set()      # queued by a sweep, i.e. they arrived while we were not listening
+
+
+def load_mark() -> int | None:
+    try:
+        with open(MARK_FILE) as f:
+            return int(json.load(f)["last_bot_msg_id"])
+    except Exception:
+        return None
+
+
+def save_mark(msg_id: int):
+    """Remember the newest bot message handled. Never moves backwards."""
+    cur = load_mark()
+    if cur is not None and msg_id <= cur:
+        return
+    tmp = MARK_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"last_bot_msg_id": int(msg_id), "saved": dt.datetime.now().isoformat(timespec="seconds")}, f)
+    os.replace(tmp, MARK_FILE)
+
+
+def accept(msg: Message) -> str | None:
+    """Should this bot message be queued? Returns None if yes, otherwise the reason to skip it."""
+    edited = getattr(msg, "edit_date", None)
+    key = (msg.id, edited.timestamp() if edited else None)
+    if key in seen_keys:
+        return "already queued"
+    if not edited:                                   # a new message (edits of old ones are always news)
+        if msg.id in seen_ids:
+            return "already queued"
+        mark = load_mark()
+        if mark is not None and msg.id <= mark:
+            return "already handled"
+    when = edited or msg.date
+    if when and dt.datetime.now(dt.timezone.utc) - when > CATCHUP_MAX_AGE:
+        return f"older than {CATCHUP_MAX_AGE}"
+    seen_keys.add(key)
+    seen_ids.add(msg.id)
+    return None
+
+
+async def sweep(reason: str) -> int:
+    """Fetch recent bot messages and queue any that the live listener missed. Returns how many."""
+    msgs = await client.get_messages(bot_entity, limit=int(E("SWEEP_LIMIT", "15") or 15))
+    msgs = [m for m in (msgs or []) if m is not None]
+    if load_mark() is None:                          # very first run: start from now, replay nothing
+        save_mark(max((m.id for m in msgs), default=0))
+        log.info("catch-up: first run, starting after message %s", load_mark())
+        return 0
+    found = []
+    for m in sorted(msgs, key=lambda m: m.id):
+        if not from_bot(m) or accept(m):
+            continue
+        late = m.date and dt.datetime.now(dt.timezone.utc) - m.date > dt.timedelta(seconds=20)
+        if late or reason == "startup":
+            caught_up_ids.add(m.id)
+        found.append(m)
+        log.info("catch-up (%s): bot message %s: %s", reason, m.id, (m.text or "[media]")[:120])
+        trail("CATCH-UP", f"({reason}) " + (m.text or "[attachment]"))
+        await inbox.put(m)
+    if found:
+        try:
+            await client.send_message(status_entity, f"🔁 Caught up {len(found)} bot message(s) that arrived while "
+                                                     f"I was not listening ({reason}). Handling now.")
+        except Exception:
+            log.exception("could not notify owner")
+    return len(found)
+
+
+async def sweeper():
+    """Safety net: every SWEEP_EVERY seconds, look for bot messages the push listener did not deliver."""
+    while True:
+        await asyncio.sleep(SWEEP_EVERY)
+        try:
+            await sweep("periodic check")
+        except Exception as e:
+            log.warning("catch-up sweep failed: %r", e)
+
 
 # ---------------------------------------------------------------- formatting
 
@@ -844,7 +935,12 @@ async def run_task(first_msgs: list[Message]):
     transcript = open(os.path.join(LOGS, "tasks", f"{stamp}.md"), "w")
 
     incoming = "\n\n".join([await describe(m, task_dir) for m in first_msgs])
-    prompt = (f"New message(s) from the task bot:\n\n{incoming}\n\n"
+    late_note = ""
+    if any(m.id in caught_up_ids for m in first_msgs):
+        late_note = ("NOTE: this arrived while the agent was offline and is being handled late. First call "
+                     "read_bot_history: if it is already answered, closed or past its deadline, do nothing; "
+                     "never spend a daily answer change on something already answered.\n\n")
+    prompt = (f"{late_note}New message(s) from the task bot:\n\n{incoming}\n\n"
               f"Current time: {dt.datetime.now().astimezone():%Y-%m-%d %H:%M %Z}. Task folder: {task_dir}")
     transcript.write(f"# Task {stamp}\n\n## Incoming\n\n{incoming}\n\n## Agent\n\n")
     log.info("task %s started: %s", stamp, incoming[:200].replace("\n", " "))
@@ -889,6 +985,12 @@ async def run_task(first_msgs: list[Message]):
             if not item["future"].done():
                 item["future"].set_result(False)
         current_task_dir["path"] = WORK
+        try:
+            save_mark(max(m.id for m in first_msgs if from_bot(m)))
+        except ValueError:
+            pass                                         # no bot message in this batch
+        except Exception:
+            log.exception("could not save catch-up mark")
 
     log.info("task %s finished: %s", stamp, summary[:300].replace("\n", " "))
     trail("TASK END", f"#{stamp} {summary}")
@@ -926,12 +1028,28 @@ async def on_message(event):
     msg = event.message
     in_group = group_entity is not None and msg.chat_id == group_entity.id
     if from_bot(msg):
+        why = accept(msg)
+        if why:
+            log.info("bot message %s skipped (%s)", msg.id, why)
+            return
         log.info("bot message %s%s: %s", msg.id, " (group)" if in_group else "", (msg.text or "[media]")[:120])
         trail("BOT SAYS", ("(group) " if in_group else "") + (msg.text or "[attachment]"))
         await inbox.put(msg)
 
 
+STARTED_AT = dt.datetime.now(dt.timezone.utc)
+
+
+def stale(event) -> bool:
+    """An owner message sent before this run started (replayed by catch-up): never act on it."""
+    d = getattr(event.message, "date", None)
+    return bool(d) and d < STARTED_AT - dt.timedelta(seconds=5)
+
+
 async def on_owner_command(event):
+    if stale(event):
+        log.info("owner command from before startup ignored: %s", (event.raw_text or "")[:40])
+        return
     cmd = (event.raw_text or "").strip().lower()
     m = re.match(r"^!(allow|block)\s*#?(\d+)?$", cmd)
     if m:
@@ -1034,6 +1152,8 @@ async def on_owner_command(event):
 
 async def on_owner_reply(event):
     """Reply to a 🔐 message: allow / block for permissions, or any text as the answer to a question."""
+    if stale(event):
+        return
     rid = event.message.reply_to_msg_id
     text = (event.raw_text or "").strip()
     if not rid or not text or text.startswith("!"):
@@ -1282,6 +1402,13 @@ async def main():
     await client.send_message(status_entity, f"🤖 Agent started · model {MODEL} · group: {getattr(group_entity, 'title', 'not set')}")
     asyncio.create_task(worker())
     asyncio.create_task(auto_stop())
+    try:                                             # messages that came while the agent was down
+        n = await sweep("startup")
+        await client.catch_up()                      # Telegram's own replay of missed updates (deduped)
+        log.info("catch-up: startup found %d missed bot message(s); mark=%s", n, load_mark())
+    except Exception as e:
+        log.warning("startup catch-up failed: %r", e)
+    asyncio.create_task(sweeper())
     await client.run_until_disconnected()
 
 
