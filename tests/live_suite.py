@@ -22,7 +22,7 @@ import scenarios as S  # noqa: E402
 from scenarios import BOT, STATUS, FakeMsg, Scenario, W  # noqa: E402
 
 REPO = "sanand0/tools-in-data-science-public"
-GH_USER = "22f2000145"
+GH_USER = "Atulpandey1226"
 
 
 def gh_api(path):
