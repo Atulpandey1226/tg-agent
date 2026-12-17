@@ -206,12 +206,64 @@ async def sweep(reason: str) -> int:
     return len(found)
 
 
+# ---- the same for the task bot's posts in the P2 group (its message ids are a separate sequence: own mark)
+GROUP_MARK_FILE = (os.path.join(LOGS, "last_group_bot_msg.json") if E("AGENT_TEST") != "1"
+                   else MARK_FILE.replace(".json", "-group.json"))
+
+
+def load_group_mark() -> int | None:
+    try:
+        with open(GROUP_MARK_FILE) as f:
+            return int(json.load(f)["last_bot_msg_id"])
+    except Exception:
+        return None
+
+
+def save_group_mark(msg_id: int):
+    cur = load_group_mark()
+    if cur is not None and msg_id <= cur:
+        return
+    with open(GROUP_MARK_FILE + ".tmp", "w") as f:
+        json.dump({"last_bot_msg_id": int(msg_id), "saved": dt.datetime.now().isoformat(timespec="seconds")}, f)
+    os.replace(GROUP_MARK_FILE + ".tmp", GROUP_MARK_FILE)
+
+
+async def sweep_group(reason: str) -> int:
+    """Queue bot posts in the P2 group that arrived while the agent was not listening. Returns how many."""
+    if group_entity is None:
+        return 0
+    msgs = [m for m in (await client.get_messages(group_entity, limit=int(E("SWEEP_LIMIT", "15") or 15)) or []) if m]
+    if load_group_mark() is None:                    # first run with a group: start from now, replay nothing
+        save_group_mark(max((m.id for m in msgs), default=0))
+        return 0
+    mark, found = load_group_mark(), []
+    for m in sorted(msgs, key=lambda m: m.id):
+        if not from_bot(m) or m.id <= mark or (m.id, None) in group_seen:
+            continue
+        if m.date and dt.datetime.now(dt.timezone.utc) - m.date > CATCHUP_MAX_AGE:
+            continue
+        group_seen.add((m.id, None))
+        caught_up_ids.add(("g", m.id))
+        found.append(m)
+        log.info("catch-up (%s): group bot message %s: %s", reason, m.id, (m.text or "[media]")[:120])
+        trail("CATCH-UP", f"({reason}) (group) " + (m.text or "[attachment]"))
+        await inbox.put(m)
+    if found:
+        try:
+            await client.send_message(status_entity, f"🔁 Caught up {len(found)} bot post(s) in your P2 group that "
+                                                     f"arrived while I was not listening ({reason}). Handling now.")
+        except Exception:
+            log.exception("could not notify owner")
+    return len(found)
+
+
 async def sweeper():
     """Safety net: every SWEEP_EVERY seconds, look for bot messages the push listener did not deliver."""
     while True:
         await asyncio.sleep(SWEEP_EVERY)
         try:
             await sweep("periodic check")
+            await sweep_group("periodic check")
         except Exception as e:
             log.warning("catch-up sweep failed: %r", e)
 
@@ -1032,7 +1084,8 @@ async def on_group_message(event):
         # The real task bot (checked by numeric id) posted in the P2 group: the agent looks at it and acts if it is
         # within scope. Edits (live "Group answers" boards) only wake waiting follow-ups, they never start a task.
         key = (msg.id, None)
-        if key not in group_seen:
+        mark = load_group_mark()
+        if key not in group_seen and (mark is None or msg.id > mark):
             group_seen.add(key)
             trail("BOT SAYS", "(group) " + (msg.text or "[attachment]"))
             await inbox.put(msg)
@@ -1294,7 +1347,7 @@ async def run_task(first_msgs: list[Message]):
     incoming = "\n\n".join(parts)
     transcript = open(os.path.join(LOGS, "tasks", f"{stamp}.md"), "w")
     late_note = ""
-    if any(m.id in caught_up_ids for m in first_msgs):
+    if any((("g", m.id) if in_p2_group(m) else m.id) in caught_up_ids for m in first_msgs if not isinstance(m, FollowUp)):
         late_note = ("NOTE: this arrived while the agent was offline and is being handled late. First call "
                      "read_bot_history: if it is already answered, closed or past its deadline, do nothing; "
                      "never spend a daily answer change on something already answered.\n\n")
@@ -1355,6 +1408,12 @@ async def run_task(first_msgs: list[Message]):
             save_mark(max(m.id for m in first_msgs if from_bot(m) and not in_p2_group(m)))
         except ValueError:
             pass                                         # no bot message in this batch
+        except Exception:
+            log.exception("could not save catch-up mark")
+        try:
+            save_group_mark(max(m.id for m in first_msgs if not isinstance(m, FollowUp) and from_bot(m) and in_p2_group(m)))
+        except ValueError:
+            pass
         except Exception:
             log.exception("could not save catch-up mark")
 
@@ -1794,6 +1853,7 @@ async def main():
     asyncio.create_task(auto_stop())
     try:                                             # messages that came while the agent was down
         n = await sweep("startup")
+        n += await sweep_group("startup")
         await client.catch_up()                      # Telegram's own replay of missed updates (deduped)
         log.info("catch-up: startup found %d missed bot message(s); mark=%s", n, load_mark())
     except Exception as e:

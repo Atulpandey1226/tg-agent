@@ -115,14 +115,57 @@ async def main():
     bad += check("impersonator (same name, other id) never starts a task", agent.inbox.qsize() == 1)
     agent.inbox.get_nowait()
 
+    # catch-up of bot posts in the P2 group made while the agent was offline
+    now = dt.datetime.now(dt.timezone.utc)
+    hist = []
+
+    def gmsg(id, sender, text, age_h=0):
+        m = Msg(id, sender, text)
+        m.date = now - dt.timedelta(hours=age_h)
+        return m
+
+    async def get_messages(entity, limit=20, ids=None):
+        return list(reversed(hist))[:limit]
+    agent.client.get_messages = get_messages
+    for f in (agent.GROUP_MARK_FILE,):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    agent.group_seen.clear()
+    while not agent.inbox.empty():
+        agent.inbox.get_nowait()
+    hist += [gmsg(700, 99, "old question")]
+    n = await agent.sweep_group("startup")
+    bad += check("first run: nothing replayed, mark set", n == 0 and agent.load_group_mark() == 700)
+    hist += [gmsg(701, 11, "teammate chat"), gmsg(702, 99, "Trio Quiz: every member answer 2+2"),
+             gmsg(703, 55, "fake bot"), gmsg(704, 99, "stale question", age_h=9)]
+    n = await agent.sweep_group("startup")
+    q = agent.inbox.get_nowait() if not agent.inbox.empty() else None
+    bad += check("missed bot post in the group is queued (only that one)", n == 1 and q is not None and q.id == 702 and agent.inbox.empty())
+    bad += check("it is flagged as handled late", ("g", 702) in agent.caught_up_ids)
+    n = await agent.sweep_group("periodic check")
+    bad += check("not queued twice by the next sweep", n == 0 and agent.inbox.empty())
+    agent.save_group_mark(702)
+    agent.group_seen.clear()
+    n = await agent.sweep_group("startup")
+    bad += check("after the task ran (mark saved) a restart does not redo it", n == 0)
+    old_m = gmsg(702, 99, "Trio Quiz: every member answer 2+2")
+    await agent.on_group_message(Ev(old_m))
+    bad += check("live replay of an already-handled group post is ignored", agent.inbox.empty())
+    agent.save_group_mark(5)
+    bad += check("group mark never goes backwards", agent.load_group_mark() == 702)
+    bad += check("group mark is separate from the bot-DM mark", agent.GROUP_MARK_FILE != agent.MARK_FILE)
+
     r = await agent.t_cancel.handler({"slug": "relay-d7d8c9650f"})
     bad += check("cancel by slug", not agent.followups)
 
     print("\nALL PASSED" if not bad else f"\n{bad} FAILED")
-    try:
-        os.remove(agent.FOLLOWUP_FILE)
-    except OSError:
-        pass
+    for f in (agent.FOLLOWUP_FILE, agent.GROUP_MARK_FILE):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
     sys.exit(1 if bad else 0)
 
 
