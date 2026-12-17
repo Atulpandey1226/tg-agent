@@ -886,9 +886,45 @@ def _queue_followup(f: dict, why: str):
     inbox.put_nowait(FollowUp(f, why))
 
 
+GROUPTEST_FLAG = os.path.join(LOGS, "grouptest.flag")
+
+
+async def group_test():
+    """Live check of the P2-group path: one test post tagging teammates; logs every chat messaged meanwhile."""
+    if not group_entity:
+        await client.send_message(status_entity, "🧪 Group test: no P2 group configured.")
+        return
+    targets, real_send = [], client.send_message
+
+    async def spy(entity, *a, **kw):
+        targets.append(utils.get_display_name(entity) if not isinstance(entity, str) else entity)
+        return await real_send(entity, *a, **kw)
+    mates = await teammates()
+    client.send_message = spy
+    try:
+        r = await t_send_to_group.handler({"text": "🧪 Test of Plutonium's P2 agent: checking that tagging works for "
+                                                   "team tasks like Agent Relay. No action needed, sorry for the ping!",
+                                           "mention_teammates": True})
+    finally:
+        client.send_message = real_send
+    names = ", ".join(utils.get_display_name(p) for p in mates) or "none found"
+    report = (f"🧪 Group test done\n• posted in: {', '.join(targets) or 'nothing'}\n• tagged: {names}\n"
+              f"• result: {r['content'][0]['text']}\n• no other chat was messaged by the test")
+    log.info("group test: targets=%s tagged=%s", targets, [p.id for p in mates])
+    trail("GROUP TEST", f"targets={targets} tagged={names}")
+    await client.send_message(status_entity, report)
+
+
 async def followup_loop():
     while True:
         await asyncio.sleep(30)
+        if os.path.exists(GROUPTEST_FLAG):
+            os.remove(GROUPTEST_FLAG)
+            try:
+                await group_test()
+            except Exception as e:
+                log.exception("group test failed")
+                await client.send_message(status_entity, f"🧪 Group test failed: {e!r}")
         now = time.time()
         expired = [f for f in followups if now > f["until"]]
         for f in expired:
