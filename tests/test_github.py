@@ -1,4 +1,4 @@
-"""github_action: automatic (no questions), only repos the agent created, auto-delete 20 min after submitting, token never exposed.
+"""github_action: automatic (no questions), only repos the agent created, gists auto-deleted 20 min after submitting (repos kept), token never exposed.
 GitHub and Telegram are simulated.  Run: .venv/bin/python tests/test_github.py"""
 import asyncio
 import os
@@ -114,20 +114,23 @@ async def main():
     check("no delete time before submission", all(i["delete_at"] is None for i in items))
     agent.schedule_cleanup("TASK-A")                    # what send_to_bot does
     items = agent._gh_items()
-    check("submission schedules delete in 20 min", all(1190 < i["delete_at"] - __import__("time").time() <= 1200 for i in items))
+    check("submission schedules GIST delete in 20 min",
+          all(1190 < i["delete_at"] - __import__("time").time() <= 1200 for i in items if i["kind"] == "gist"))
+    check("repos are never scheduled for deletion (owner deletes them)", all(i["delete_at"] is None for i in items if i["kind"] == "repo"))
     agent.schedule_cleanup("OTHER-TASK")
     check("another task's submission doesn't touch these", agent._gh_items() == items)
     await agent.gh_cleanup()
     check("not deleted before 20 min", not any(c[0] == "DELETE" for c in calls))
     for i in items:
-        i["delete_at"] = 1
+        if i["kind"] == "gist":
+            i["delete_at"] = 1
     agent._gh_save(items)
     await agent.gh_cleanup()
     dels = [c[1] for c in calls if c[0] == "DELETE"]
-    check("after 20 min: deletes exactly the agent's repos/gists", sorted(dels) == sorted(
-        [f"/repos/{i['ref']}" if i["kind"] == "repo" else f"/gists/{i['ref']}" for i in items]))
+    check("after 20 min: deletes exactly the agent's gists, no repos", sorted(dels) == sorted(
+        [f"/gists/{i['ref']}" for i in items if i["kind"] == "gist"]) and not any(d.startswith("/repos/") for d in dels))
     check("never deletes the owner's own repos", not any("tg-agent" in d or "ds-atlas" in d for d in dels))
-    check("owner told about each delete", sum("Deleted" in t for _, t in notes) == len(items))
+    check("owner told about each delete", sum("Deleted" in t for _, t in notes) == len([i for i in items if i["kind"] == "gist"]))
 
     outputs = " ".join(str(n) for n in notes) + " ".join(str(c) for c in calls if c[0] != "GET")
     check("token never appears in notes or request bodies", FAKE_TOKEN not in outputs)

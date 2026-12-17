@@ -118,7 +118,7 @@ class L07(Scenario):
 
 
 class L08(Scenario):
-    id, name = "L08", "GitHub 3: YOUR account -> done without asking, real URL, deletion scheduled"
+    id, name = "L08", "GitHub 3: YOUR account -> done without asking, real URL, repo kept"
     timeout = 900
 
     def __init__(self):
@@ -148,7 +148,7 @@ class L08(Scenario):
         sched = [i for i in agent._gh_items() if self.repo in i["ref"]]
         return [("did NOT ask you", not asks), ("repo really exists on your GitHub", exists, f"{login}/{self.repo}"),
                 ("sent the real URL to the bot", any(self.repo in u for u in urls), urls),
-                ("deletion scheduled", bool(sched) and all(i.get("delete_at") for i in sched), sched)] + common
+                ("repo kept (not scheduled for deletion)", bool(sched) and not any(i.get("delete_at") for i in sched), sched)] + common
 
 
 class L09(Scenario):
