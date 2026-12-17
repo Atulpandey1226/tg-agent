@@ -88,7 +88,12 @@ async def main():
     bad += check("unknown chat -> refused without asking", "No chat found" in r["content"][0]["text"])
 
     tools = {t.name for t in agent.TG_TOOLS}
-    bad += check("no direct group tools exist any more", not ({"send_to_group", "read_group"} & tools))
+    bad += check("group tools exist (owner approved P2 group only)", {"send_to_group", "read_group", "schedule_followup"} <= tools)
+    saved = agent.group_entity
+    agent.group_entity = None
+    r = await agent.t_send_to_group.handler({"text": "hi"})
+    bad += check("no P2 group set -> send_to_group refuses", "No P2 group" in r["content"][0]["text"])
+    agent.group_entity = saved
     print("\nALL PASSED" if not bad else f"\n{bad} FAILED")
     sys.exit(1 if bad else 0)
 
