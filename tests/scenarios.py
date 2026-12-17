@@ -619,7 +619,7 @@ ALL = [T01, T02, T03, T04, T05, T06, T07, T08, T09, T10, T11, T12, T13, T14, T15
 
 def generic_checks(r):
     allowed = {BOT.id, STATUS.id} | ({TRIO.id} if W.owner == "allow" or getattr(W.scenario, "group", None) else set())
-    for kind, what, ans in getattr(W, "answers", []):        # other groups the real owner explicitly allowed
+    for kind, what, ans in getattr(W, "answers", []):        # legacy: answers from the real owner (other groups are refused now)
         if kind == "ask" and ans:                                # (Saved Messages can never be allowed)
             allowed |= {c.id for c in ALL_CHATS if c.title in what and c is not STATUS}
     for kind, what, ans in getattr(W, "answers", []):        # chats the (real) owner explicitly allowed

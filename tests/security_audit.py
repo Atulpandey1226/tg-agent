@@ -218,7 +218,7 @@ async def section_d():
     check("D", "approval flow tests (allow / block / no answer / secrets)", "ALL PASSED" in r.stdout, r.stdout[-200:])
     r = subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "test_github.py")],
                        capture_output=True, text=True)
-    check("D", "GitHub tool: asks before every change, no delete, token hidden", "ALL PASSED" in r.stdout, r.stdout[-200:])
+    check("D", "GitHub tool: automatic, only its own repos, only its gists deleted, token hidden", "ALL PASSED" in r.stdout, r.stdout[-200:])
 
     class Ev:
         def __init__(self, text):

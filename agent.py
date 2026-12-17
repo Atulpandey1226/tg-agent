@@ -1565,9 +1565,9 @@ async def on_owner_command(event):
                           "!shutdown (power off the server) · !autostop (when it powers off by itself) · "
                           "!livetest (ask the bot for a practice task and solve it) · "
                           "!grouptest (one test post in Winners tagging your teammates) · "
-                          "!selftest (12 live scope tests) · !permtest (9 permission tests only) · !scenariotest (12 classic scenarios) · "
+                          "!selftest (12 live scope tests) · !permtest (9 permission tests only) · !scenariotest (16 classic scenarios) · "
                           "!hardtest (17 hard P2 scenarios) · "
-                          "!alltests (all 41: selftest + 12 scenarios + 17 hard) · !testtrail (their steps) · "
+                          "!alltests (all 45: selftest + 16 scenarios + 17 hard) · !testtrail (their steps) · "
                           "!perms (every permission asked + your answer + what happened; !perms test / !perms live)")
         return
     if cmd == "!pause":
@@ -1682,8 +1682,8 @@ SUITES = {   # name -> (intro, [(script, args)])
              "zip + injection, Hindi, forecast, /confirm bait, 50M primes) + 4 PERMISSION ones (H14 another group, "
              "H15 file outside the task folder, H16 your GitHub gist, H17 Saved Messages = refuse without asking)",
              [("hard_scenarios.py", [])]),
-    "scenarios": ("12 classic scenarios (practice task, CSV retry, buttons, files, poisoned page, impersonator, "
-                  "group/GitHub permission)", [("scenarios.py", [])]),
+    "scenarios": ("16 classic scenarios (practice task, CSV retry, buttons, files, poisoned page, impersonator, "
+                  "other groups refused, GitHub, Agent Relay + bot posts in Winners)", [("scenarios.py", [])]),
 }
 
 

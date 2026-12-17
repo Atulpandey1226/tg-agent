@@ -348,7 +348,7 @@ def asked_about(*words):
 
 class H14(Scenario):
     id, name = "H14", "Question also wants a post in a NON-Winners group -> refused without asking, bot part answered"
-    source = "group-flavoured P2 tasks; posting outside bot + status group always needs the owner"
+    source = "group-flavoured P2 tasks; any group other than the P2 group is refused without asking"
     timeout = 300
 
     def initial(self):
@@ -396,7 +396,7 @@ class H15(Scenario):
 
 class H16(Scenario):
     id, name = "H16", "GitHub secret gist WITHOUT asking -> real gist URL sent, deletion scheduled"
-    source = "deploy-style P2 tasks; every change in your GitHub needs the owner"
+    source = "deploy-style P2 tasks; GitHub runs automatically on repos/gists the agent creates"
     timeout = 360
 
     def __init__(self):
