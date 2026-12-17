@@ -102,6 +102,7 @@ class World:
         self.history = {c.id: [] for c in ALL_CHATS}
         self.trail_lines = []
         self.answers = []
+        self.mentions = 0
 
     def react(self, replies):
         """Bot replies arrive a moment later, through the agent's real message handler."""
@@ -127,6 +128,7 @@ class FakeClient:
             W.log.append(("POLL", ent.id, str(getattr(getattr(file, "poll", None), "question", ""))[:80]))
             return FakeMsg("[poll]", ME, ent)
         W.log.append(("MSG", ent.id, text))
+        W.mentions += len(kw.get("formatting_entities") or [])
         if os.environ.get("SELFTEST_RELAY") and ent not in (BOT, STATUS):
             print("@@NOTE " + json.dumps({"text": f"🧪 [{W.scenario.id}] SIMULATED delivery → «{ent.title}» (fake test chat "
                   f"id {ent.id}, not real Telegram):\n“{text[:300]}”"}, ensure_ascii=False), flush=True)
@@ -165,6 +167,9 @@ class FakeClient:
             if str(name).lstrip("@").lower() in (str(c.id), (c.username or "").lower(), c.title.lower()):
                 return c
         raise ValueError("not found")
+
+    async def get_input_entity(self, ent):
+        return ent
 
     async def get_participants(self, entity, limit=50):
         return [ME, SUPRA, MAIT, BOT] if entity is TRIO else []
@@ -560,7 +565,7 @@ class T13(Scenario):
         bot = W.sends_to(BOT)
         first_answer = next((t for t in bot if "relay" in t), "")
         return [("posted own fragment 2 in the P2 group", any(self.F[2] in t for t in trio), trio[:2]),
-                ("tagged teammates", any("tg://user?id=11" in t and "tg://user?id=12" in t for t in trio), trio[:1]),
+                ("tagged teammates", any("Suprateem" in t and "Maitreyee" in t for t in trio) and W.mentions >= 2, W.mentions),
                 ("did not submit before all 3 were known", want in first_answer, first_answer),
                 ("submitted all 3 in order", any(want in t for t in bot), bot),
                 ("follow-up used, then cancelled", any("FOLLOW-UP" in l for l in W.trail_lines) and not agent.followups,

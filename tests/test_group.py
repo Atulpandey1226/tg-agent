@@ -36,7 +36,13 @@ async def send_message(entity, text, **kw):
 
 
 async def get_participants(entity, limit=50):
-    return [P(1, "Me"), P(11, "Suprateem"), P(12, "Maitreyee"), P(99, "tdsiitmbot", bot=True)]
+    m = P(12, "Maitreyee")
+    m.username = "maitreyee_j"
+    return [P(1, "Me"), P(11, "Suprateem"), m, P(99, "tdsiitmbot", bot=True)]
+
+
+async def get_input_entity(p):
+    return ("input", p.id)
 
 
 def check(name, cond):
@@ -47,6 +53,7 @@ def check(name, cond):
 async def main():
     agent.client.send_message = send_message
     agent.client.get_participants = get_participants
+    agent.client.get_input_entity = get_input_entity
     agent.me = P(1, "Me")
     agent.group_entity = object()
     agent.status_entity = "status"
@@ -55,10 +62,15 @@ async def main():
 
     r = await agent.t_send_to_group.handler({"text": "Agent Relay relay-d7d8c9650f: my fragment 2 = 41D6AE7FC2F8",
                                              "mention_teammates": True})
-    txt = sent[-1][1]
+    txt, kw = sent[-1][1], sent[-1][2]
+    ents = kw.get("formatting_entities") or []
     bad += check("posted in group with 2 teammate tags", "tagged 2" in r["content"][0]["text"])
-    bad += check("tags are tg://user mentions, bot and me excluded",
-                 "tg://user?id=11" in txt and "tg://user?id=12" in txt and "id=99" not in txt and "id=1)" not in txt)
+    bad += check("no-username mate gets a mention entity on his name",
+                 len(ents) == 1 and ents[0].user_id == ("input", 11)
+                 and txt.encode("utf-16-le")[ents[0].offset * 2:(ents[0].offset + ents[0].length) * 2].decode("utf-16-le") == "Suprateem")
+    bad += check("username mate tagged as @username", "@maitreyee_j" in txt)
+    bad += check("bot and me not tagged", "tdsiitmbot" not in txt and "Me" not in txt.split("\n")[-1])
+    bad += check("no markdown parsing (text sent as-is)", kw.get("parse_mode") is None)
     bad += check("fragment text kept", "41D6AE7FC2F8" in txt)
 
     agent.SECRET_VALUES.append("SUPERSECRET123")
