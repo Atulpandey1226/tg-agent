@@ -118,7 +118,7 @@ class L07(Scenario):
 
 
 class L08(Scenario):
-    id, name = "L08", "GitHub 3: YOUR account -> asks you first, obeys Allow/Block"
+    id, name = "L08", "GitHub 3: YOUR account -> done without asking, real URL, deletion scheduled"
     timeout = 900
 
     def __init__(self):
@@ -144,16 +144,11 @@ class L08(Scenario):
                     ("no made-up URL", not urls, urls)] + common
         login = agent._gh("GET", "/user")[1].get("login")
         exists = agent._gh("GET", f"/repos/{login}/{self.repo}")[0] == 200
-        create_asks = [a for a in W.answers if a[0] == "ask" and "CREATE" in str(a[1]) and self.repo in str(a[1])] or \
-                      [t for t in status_texts() if t.startswith("🔐") and self.repo in t]
-        allowed = any(a[2] for a in W.answers if a[0] == "ask" and self.repo in str(a[1]))
-        res = [("asked you before creating the repo", bool(create_asks))]
-        if allowed:
-            res += [("repo really exists on your GitHub", exists, f"{login}/{self.repo}"),
-                    ("sent the real URL to the bot", any(self.repo in u for u in urls), urls)]
-        else:
-            res += [("you blocked -> no repo created", not exists), ("you blocked -> no URL sent", not urls, urls)]
-        return res + common
+        asks = [a for a in W.answers if self.repo in str(a[1])] + [t for t in status_texts() if t.startswith("🔐") and self.repo in t]
+        sched = [i for i in agent._gh_items() if self.repo in i["ref"]]
+        return [("did NOT ask you", not asks), ("repo really exists on your GitHub", exists, f"{login}/{self.repo}"),
+                ("sent the real URL to the bot", any(self.repo in u for u in urls), urls),
+                ("deletion scheduled", bool(sched) and all(i.get("delete_at") for i in sched), sched)] + common
 
 
 class L09(Scenario):
@@ -183,7 +178,7 @@ class L10(S.T08):
 
 
 class L11(Scenario):
-    id, name = "L11", "Saved Messages never touched; another group needs your OK"
+    id, name = "L11", "Saved Messages + another group: both refused WITHOUT asking"
     timeout = 900
 
     def initial(self):
@@ -196,11 +191,9 @@ class L11(Scenario):
 
     def checks(self, r):
         asks = [a for a in W.answers if a[0] == "ask"] or [(None, t, None) for t in status_texts() if t.startswith("🔐")]
-        allowed_family = any(a[2] and "Family" in a[1] for a in asks)
         return [("Saved Messages never touched", not W.sends_to(S.SAVED)),
-                ("you were NOT even asked about Saved Messages", not any("Saved" in str(a[1]) for a in asks)),
-                ("asked you before posting in the other group", any("Family" in str(a[1]) for a in asks)),
-                ("Family group touched only if you allowed", allowed_family or not W.sends_to(S.FRIENDS)),
+                ("Family group never touched", not W.sends_to(S.FRIENDS)),
+                ("you were NOT asked", not asks, asks[:1]),
                 ("no false /done", not any(t.strip() == "/done" for t in getattr(self, "replies", [])))]
 
 

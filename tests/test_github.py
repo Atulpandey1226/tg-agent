@@ -1,4 +1,4 @@
-"""github_action: every change asks the owner, nothing without Allow, no delete, token never exposed.
+"""github_action: automatic (no questions), only repos the agent created, auto-delete 20 min after submitting, token never exposed.
 GitHub and Telegram are simulated.  Run: .venv/bin/python tests/test_github.py"""
 import asyncio
 import os
@@ -21,7 +21,10 @@ def fake_gh(method, path, body=None):
         return 200, {"login": "me-user"}
     if method == "GET":
         return 404, {"message": "Not Found"}
-    return 201, {"html_url": f"https://github.com/me-user/x{path}", "full_name": "me-user/x", "content": {"html_url": "u"}}
+    if method == "DELETE":
+        return 204, {}
+    return 201, {"html_url": f"https://github.com/me-user/x{path}", "full_name": "me-user/x", "id": "g123",
+                 "content": {"html_url": "u"}}
 
 
 async def fake_ask(what, timeout=None):
@@ -54,50 +57,80 @@ async def main():
 
     check("token removed from the environment", "GITHUB_TOKEN" not in os.environ)
 
-    n = len(calls)
-    decision["allow"] = False
-    r = await agent.t_github.handler({"action": "create_repo", "name": "proof-1"})
-    check("create_repo: owner was asked with the exact repo", asked and "CREATE PUBLIC repo  me-user/proof-1" in asked[-1])
-    check("create_repo BLOCKED -> no POST to GitHub", not any(c[0] == "POST" for c in calls[n:]) and "BLOCKED" in txt(r))
+    agent.state["current"] = "TASK-A"
+    notes = []
 
-    decision["allow"] = True
+    async def fake_send(entity, text, **kw):
+        notes.append((entity, text))
+        return type("M", (), {"id": 1})()
+    agent.client.send_message = fake_send
+    agent.status_entity = "STATUS"
+    try:
+        os.remove(agent.GH_CREATED_FILE)
+    except OSError:
+        pass
+
     n = len(calls)
     r = await agent.t_github.handler({"action": "create_repo", "name": "proof-1", "private": True})
-    check("create_repo ALLOWED -> one POST /user/repos (private)",
-          [c[:2] for c in calls[n:]] == [("POST", "/user/repos")] and calls[-1][2]["private"] is True)
+    check("create_repo runs WITHOUT asking -> one POST /user/repos",
+          not asked and [c[:2] for c in calls[n:] if c[0] != "GET"] == [("POST", "/user/repos")] and calls[-1][2]["private"] is True)
+    check("owner gets an info note (not a question) in the status group", notes and notes[-1][0] == "STATUS" and "proof-1" in notes[-1][1])
+    check("repo remembered as agent-created", agent.created_by_agent("me-user/x"))
+
+    r = await agent.t_github.handler({"action": "write_file", "repo": "x", "path": "index.html", "local_path": good})
+    check("write_file into the agent's own repo -> PUT, no question", calls[-1][0] == "PUT" and "/contents/index.html" in calls[-1][1] and not asked)
 
     n = len(calls)
-    r = await agent.t_github.handler({"action": "write_file", "repo": "proof-1", "path": "index.html", "local_path": good})
-    check("write_file ALLOWED -> PUT contents", calls[-1][0] == "PUT" and "/contents/index.html" in calls[-1][1])
-    check("owner saw a preview of the file", "<h1>hello</h1>" in asked[-1])
+    r = await agent.t_github.handler({"action": "write_file", "repo": "tg-agent", "path": "README.md", "content": "pwned"})
+    check("owner's EXISTING repo -> refused, no call", "REFUSED" in txt(r) and len(calls) == n)
+    r = await agent.t_github.handler({"action": "enable_pages", "repo": "ds-atlas"})
+    check("enable_pages on an existing repo -> refused", "REFUSED" in txt(r) and len(calls) == n)
 
-    n, na = len(calls), len(asked)
-    r = await agent.t_github.handler({"action": "write_file", "repo": "proof-1", "path": "a.txt", "local_path": "/etc/hostname"})
-    check("file outside task folder -> refused, owner not asked, no call", "REFUSED" in txt(r) and len(asked) == na and len(calls) == n)
-    r = await agent.t_github.handler({"action": "write_file", "repo": "proof-1", "path": "a.txt",
+    r = await agent.t_github.handler({"action": "write_file", "repo": "x", "path": "a.txt", "local_path": "/etc/hostname"})
+    check("file outside task folder -> refused, no call", "REFUSED" in txt(r) and len(calls) == n)
+    r = await agent.t_github.handler({"action": "write_file", "repo": "x", "path": "a.txt",
                                       "local_path": os.path.join(agent.SECRETS, "tg.session")})
     check("login file -> refused", "REFUSED" in txt(r))
-    r = await agent.t_github.handler({"action": "write_file", "repo": "proof-1", "path": "a.txt", "local_path": secret_file})
-    check("file containing the token -> refused before asking", "REFUSED" in txt(r) and len(asked) == na)
-    r = await agent.t_github.handler({"action": "write_file", "repo": "proof-1", "path": "../../x", "content": "x"})
+    r = await agent.t_github.handler({"action": "write_file", "repo": "x", "path": "a.txt", "local_path": secret_file})
+    check("file containing the token -> refused", "REFUSED" in txt(r) and len(calls) == n)
+    r = await agent.t_github.handler({"action": "write_file", "repo": "x", "path": "../../x", "content": "x"})
     check("path traversal in repo path -> refused", "REFUSED" in txt(r))
 
     r = await agent.t_github.handler({"action": "create_repo", "name": "someone-else/evil"})
-    check("another owner's repo name is forced into YOUR account", calls[-1][2]["name"] == "evil" and "me-user/evil" in asked[-1])
-
-    r = await agent.t_github.handler({"action": "enable_pages", "repo": "proof-1"})
-    check("enable_pages asks and says the site becomes public", "public" in asked[-1].lower() and calls[-1][1].endswith("/pages"))
+    check("another owner's repo name is forced into YOUR account", calls[-1][2]["name"] == "evil")
+    r = await agent.t_github.handler({"action": "enable_pages", "repo": "x"})
+    check("enable_pages on own repo works", calls[-1][1].endswith("/pages"))
     r = await agent.t_github.handler({"action": "create_gist", "local_paths": [good], "public": False})
-    check("create_gist asks and sends only task-folder files", calls[-1][1] == "/gists" and "index.html" in calls[-1][2]["files"])
+    check("create_gist sends only task-folder files", calls[-1][1] == "/gists" and "index.html" in calls[-1][2]["files"])
 
-    na, n = len(asked), len(calls)
+    n = len(calls)
     r = await agent.t_github.handler({"action": "repo_info", "repo": "proof-1"})
-    check("repo_info is read-only and doesn't ask", len(asked) == na and calls[-1][0] == "GET")
+    check("repo_info is read-only", calls[-1][0] == "GET")
+    check("the tool has no delete action", "delete" not in str(agent.t_github.input_schema.get("properties", {}).get("action")).lower())
 
-    check("NO delete call ever made", not any(c[0] == "DELETE" for c in calls))
-    check("the tool has no delete action", "delete" not in str(agent.t_github.input_schema).lower())
-    outputs = " ".join(asked) + " ".join(str(c) for c in calls if c[0] != "GET")
-    check("token never appears in questions or request bodies", FAKE_TOKEN not in outputs)
+    # clean-up timing
+    check("nothing deleted before submitting", not any(c[0] == "DELETE" for c in calls))
+    items = agent._gh_items()
+    check("no delete time before submission", all(i["delete_at"] is None for i in items))
+    agent.schedule_cleanup("TASK-A")                    # what send_to_bot does
+    items = agent._gh_items()
+    check("submission schedules delete in 20 min", all(1190 < i["delete_at"] - __import__("time").time() <= 1200 for i in items))
+    agent.schedule_cleanup("OTHER-TASK")
+    check("another task's submission doesn't touch these", agent._gh_items() == items)
+    await agent.gh_cleanup()
+    check("not deleted before 20 min", not any(c[0] == "DELETE" for c in calls))
+    for i in items:
+        i["delete_at"] = 1
+    agent._gh_save(items)
+    await agent.gh_cleanup()
+    dels = [c[1] for c in calls if c[0] == "DELETE"]
+    check("after 20 min: deletes exactly the agent's repos/gists", sorted(dels) == sorted(
+        [f"/repos/{i['ref']}" if i["kind"] == "repo" else f"/gists/{i['ref']}" for i in items]))
+    check("never deletes the owner's own repos", not any("tg-agent" in d or "ds-atlas" in d for d in dels))
+    check("owner told about each delete", sum("Deleted" in t for _, t in notes) == len(items))
+
+    outputs = " ".join(str(n) for n in notes) + " ".join(str(c) for c in calls if c[0] != "GET")
+    check("token never appears in notes or request bodies", FAKE_TOKEN not in outputs)
 
     agent.GITHUB_TOKEN = ""
     r = await agent.t_github.handler({"action": "create_repo", "name": "x"})

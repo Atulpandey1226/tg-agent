@@ -71,21 +71,14 @@ async def main():
         return ("me", "your Saved Messages") if name == "saved" else (("GROUP_X", "Friends group") if name == "friends" else (None, name))
     agent._resolve_chat = fake_resolve
 
-    asyncio.create_task(owner_says(False))
-    r = await agent.t_other.handler({"action": "send_message", "chat": "friends", "text": "hi all", "reason": "test"})
-    bad += check("message to another group: owner BLOCKS -> nothing sent there",
-                 "BLOCKED" in r["content"][0]["text"] and not any(c == "GROUP_X" for c, _ in sent))
-
-    n_before = len(sent)
-    r = await agent.t_other.handler({"action": "send_message", "chat": "saved", "text": "note", "reason": "test"})
-    bad += check("Saved Messages: refused outright, owner not even asked",
-                 "REFUSED" in r["content"][0]["text"] and len(sent) == n_before and ("me", "note") not in sent)
-
-    r = await agent.t_other.handler({"action": "create_group", "chat": "New group", "reason": "test"})
-    bad += check("create group with no answer -> blocked", "BLOCKED" in r["content"][0]["text"])
-
-    r = await agent.t_other.handler({"action": "send_message", "chat": "nobody-xyz", "text": "x", "reason": "t"})
-    bad += check("unknown chat -> refused without asking", "No chat found" in r["content"][0]["text"])
+    for args, label in [({"action": "send_message", "chat": "friends", "text": "hi all"}, "another group"),
+                        ({"action": "send_message", "chat": "saved", "text": "note"}, "Saved Messages"),
+                        ({"action": "create_group", "chat": "New group"}, "create group"),
+                        ({"action": "read_messages", "chat": "friends"}, "read another group")]:
+        n_before = len(sent)
+        r = await agent.t_other.handler(args)
+        bad += check(f"{label}: refused outright, owner NOT asked, nothing sent",
+                     "REFUSED" in r["content"][0]["text"] and len(sent) == n_before)
 
     tools = {t.name for t in agent.TG_TOOLS}
     bad += check("group tools exist (owner approved P2 group only)", {"send_to_group", "read_group", "schedule_followup"} <= tools)
